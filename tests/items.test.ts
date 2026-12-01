@@ -12,6 +12,7 @@ import {
     itemsOf,
     points,
     rangeOf,
+    readingAt,
     seriesFromHistory,
     seriesFromStatistics,
     statusOf,
@@ -186,6 +187,18 @@ describe("curve", () => {
             [100, 1],
         ]);
         expect(points([], NOW, 22, 2, 100, 30)).toEqual([]);
+    });
+
+    it("gives the reading nearest the pointer, where its curve draws it", () => {
+        const series: Series = [
+            [NOW - 30 * HOUR, 99],
+            [NOW - 20 * HOUR, 18],
+            [NOW - 10 * HOUR, 20],
+        ];
+        expect(readingAt(series, NOW, 22, 2, NOW - 14 * HOUR, 30)).toEqual({ time: NOW - 10 * HOUR, value: 20, y: 15 });
+        expect(readingAt(series, NOW, 22, 2, NOW - HOUR, 30)).toEqual({ time: NOW, value: 22, y: 1 });
+        expect(readingAt(series, NOW, 22, 2, NOW - 24 * HOUR, 30)).toEqual({ time: NOW - 20 * HOUR, value: 18, y: 29 });
+        expect(readingAt([], NOW, 22, 2, NOW, 30)).toBeUndefined();
     });
 });
 

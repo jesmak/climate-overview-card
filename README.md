@@ -90,7 +90,9 @@ the same area. Tapping an item opens its temperature sensor's details.
 
 Each item shows its temperature, and its humidity when it has a humidity sensor. In rows and tiles it also shows a curve
 of the last 24 hours, with the humidity's behind the temperature's, each scaled to its own values so a room that holds
-steady doesn't look like a flat line. Under the name come the day's lowest and highest temperature and the thermostat's
+steady doesn't look like a flat line. Pointing at the curve with a mouse shows the time there with the temperature and
+humidity, a line down the curve and a dot on each line. A tap opens the sensor, as the rest of the item does. Under the
+name come the day's lowest and highest temperature and the thermostat's
 mode and target, its icon a flame while it heats and a snowflake while it cools.
 
 The trend arrow compares the temperature now with an hour ago. It points up in orange when the temperature has risen by
@@ -141,9 +143,10 @@ card fetches them again every five minutes.
 The card takes a whole section, and its layout follows the card's width. Rows give the name more room on a card
 of 380 pixels or less, and tiles take as many columns as fit, at least 140 pixels each, unless `columns` sets them.
 
-On automatic rows in a sections view the card takes whole rows, so the cards under it stay on the rows, or with
-`row_step: half` half rows, and the room left over goes between the title and the items. Held to rows set in the layout
-tab or to a height, the title stays and the items scroll.
+On automatic rows in a sections view the card takes the whole rows its items need, so the cards under it stay on the
+rows, or with `row_step: half` half rows. The items then grow alike to fill them, rows and chips by their padding and
+tiles by their curve, so the room left over never gathers under the title. Held to rows set in the layout tab or to a
+height, the items grow the same way to fill the card, and scroll when they need more room than it has.
 
 ## Examples
 

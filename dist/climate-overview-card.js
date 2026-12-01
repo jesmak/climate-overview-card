@@ -914,10 +914,6 @@ function filledHeight(content, config, limit = Infinity) {
 function spareRoom(filled, content) {
   return Math.max(0, Math.floor(filled - content + SLACK_PX));
 }
-function heldSpare(held, content) {
-  const spare = spareRoom(held, content);
-  return spare < ROW_PX ? spare : 0;
-}
 function fillLimit(config, layout, minimum = 0) {
   const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
   if (layout !== "grid" || typeof rows === "number") {
@@ -1154,19 +1150,35 @@ function bounds(values, span) {
   }
   return [low, high];
 }
-function points(series, now, current, span, width, height) {
+function shownSeries(series, now, current) {
   const since = now - HISTORY_HOURS * HOUR_MS;
   const shown = series.filter(([time]) => time >= since && time <= now);
   if (current !== null) shown.push([now, current]);
+  return shown;
+}
+function drawnY(value, [low, high], height) {
+  return height - 1 - (value - low) / (high - low) * (height - 2);
+}
+function points(series, now, current, span, width, height) {
+  const shown = shownSeries(series, now, current);
   if (shown.length < 2) return [];
-  const [low, high] = bounds(
+  const since = now - HISTORY_HOURS * HOUR_MS;
+  const range = bounds(
     shown.map(([, value]) => value),
     span
   );
-  return shown.map(([time, value]) => [
-    (time - since) / (now - since) * width,
-    height - 1 - (value - low) / (high - low) * (height - 2)
-  ]);
+  return shown.map(([time, value]) => [(time - since) / (now - since) * width, drawnY(value, range, height)]);
+}
+function readingAt(series, now, current, span, at, height) {
+  const shown = shownSeries(series, now, current);
+  if (shown.length < 2) return void 0;
+  let [time, value] = shown[0];
+  for (const [t6, v3] of shown) if (Math.abs(t6 - at) < Math.abs(time - at)) [time, value] = [t6, v3];
+  const range = bounds(
+    shown.map(([, v3]) => v3),
+    span
+  );
+  return { time, value, y: drawnY(value, range, height) };
 }
 function isSensor(hass, entity, deviceClass) {
   const state = hass.states[entity];
@@ -1814,7 +1826,7 @@ registry.customCards.push({
 var HOUR_MS2 = 36e5;
 var LAYOUTS = ["rows", "tiles", "compact"];
 var HEADER_PX = 34;
-var ITEM_PX = { rows: 51, tiles: 151, compact: 54 };
+var ITEM_PX = { rows: 47, tiles: 154, compact: 54 };
 var FRAME_PX = 24;
 var ROW_CURVE = { width: 100, height: 26 };
 var TILE_CURVE = { width: 100, height: 32 };
@@ -1826,13 +1838,17 @@ var ClimateOverviewCard = class extends i4 {
     this.series = /* @__PURE__ */ new Map();
     this.statistics = /* @__PURE__ */ new Map();
     this.filled = 0;
-    this.spare = 0;
+    this.share = 0;
+    this.lines = 0;
     this.fetchedFor = "";
     this.fetchedAt = 0;
     this.fetching = false;
     this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
     this.items = [];
     this.watched = [];
+    this.hideTip = () => {
+      for (const part of this.renderRoot.querySelectorAll("ha-card > .tip, ha-card > .marker")) part.hidden = true;
+    };
     new ScrollFade(
       this,
       () => this.heightStyle() ? this.renderRoot.querySelectorAll(".list") : [],
@@ -1968,8 +1984,9 @@ var ClimateOverviewCard = class extends i4 {
   }
   /**
    * In a sections view whose rows are left automatic, the card takes the whole rows its content needs, or the half rows
-   * with `row_step: half`, up to the limit of a card that grows up to one. The room left over goes between the header and
-   * the items, or around the items without a header.
+   * with `row_step: half` (each item at its own height being its least), up to the limit of a card that grows up to one.
+   * Then every line of items grows by the same amount to fill them, so the room left over never gathers into one gap. A
+   * card held to a height grows its lines the same way to fill it, and scrolls when its items need more.
    */
   fillRows() {
     const card = this.renderRoot.querySelector("ha-card");
@@ -1979,7 +1996,7 @@ var ClimateOverviewCard = class extends i4 {
     const held = !limit && Boolean(this.heightStyle());
     if (!limit && !held) {
       if (this.filled) this.filled = 0;
-      if (this.spare) this.spare = 0;
+      if (this.share) this.share = 0;
       return;
     }
     const style = getComputedStyle(card);
@@ -1991,16 +2008,20 @@ var ClimateOverviewCard = class extends i4 {
       content += px(partStyle.marginTop) + (measured?.getBoundingClientRect().height ?? 0) / scale + px(partStyle.marginBottom);
     }
     content += Math.max(0, parts.length - 1) * px(style.rowGap);
-    if (held) {
-      const spare2 = heldSpare(card.getBoundingClientRect().height / scale, content);
-      if (this.filled) this.filled = 0;
-      if (spare2 !== this.spare) this.spare = spare2;
-      return;
-    }
-    const filled = filledHeight(content, this.config ?? {}, limit);
-    const spare = spareRoom(filled, content);
+    content -= this.share * this.lines;
+    const lines = this.lineCount(card);
+    const filled = held ? 0 : filledHeight(content, this.config ?? {}, limit);
+    const spare = spareRoom(held ? card.getBoundingClientRect().height / scale : filled, content);
+    const share = lines ? spare / lines : 0;
     if (filled !== this.filled) this.filled = filled;
-    if (spare !== this.spare) this.spare = spare;
+    if (share !== this.share) this.share = share;
+    if (lines !== this.lines) this.lines = lines;
+  }
+  /** The lines of items: each row in rows, and each line of the grid in tiles and compact. */
+  lineCount(card) {
+    const groups = [...card.querySelectorAll(".items")];
+    if (this.layoutOf() === "rows") return groups.reduce((sum, group) => sum + group.children.length, 0);
+    return groups.reduce((sum, group) => sum + new Set([...group.children].map((item) => item.offsetTop)).size, 0);
   }
   heightStyle() {
     return heightStyle(this.config ?? {}, this.layout, this.minimumHeight());
@@ -2009,26 +2030,31 @@ var ClimateOverviewCard = class extends i4 {
     if (!this.config || !this.hass) return A;
     const layout = this.layoutOf();
     const held = Boolean(this.heightStyle());
-    const style = filledStyle(this.config, this.layout, this.minimumHeight(), this.filled);
+    const share = this.share;
+    const style = [filledStyle(this.config, this.layout, this.minimumHeight(), this.filled), share ? `--co-line-share: ${share}px` : ""].filter(Boolean).join("; ");
     const header = this.hasHeader();
-    const classes = [held && "held", header ? "headed" : "bare", this.spare && "spread"].filter(Boolean).join(" ");
+    const classes = [held && "held", header ? "headed" : "bare"].filter(Boolean).join(" ");
     const now = Date.now();
     return b2`<ha-card class=${classes} style=${style}>
             ${header ? this.header() : A}
             <div class="list">
                 <div class="list-body">
                     ${this.items.length ? groupsOf(this.items).map(
-      (group) => b2`${group.name ? b2`<div class="group" title=${group.name}>${group.name}</div>` : A}
+      (group) => b2`<div class="grp">
+                                          ${group.name ? b2`<div class="group" title=${group.name}>${group.name}</div>` : A}
                                           <div class="items ${layout}" style=${this.columnsStyle(layout)}>
                                               ${c4(
         group.items,
         (item) => item.entity,
         (item) => this.item(item, layout, now)
       )}
-                                          </div>`
+                                          </div>
+                                      </div>`
     ) : b2`<div class="empty">${this.text("common.no_items")}</div>`}
                 </div>
             </div>
+            <div class="marker" hidden></div>
+            <div class="tip" role="tooltip" hidden></div>
         </ha-card>`;
   }
   columnsStyle(layout) {
@@ -2142,11 +2168,93 @@ var ClimateOverviewCard = class extends i4 {
     const line = (list) => list.map(([x2, y3]) => `${x2.toFixed(2)},${y3.toFixed(2)}`).join(" ");
     const temperature = points(this.series.get(item.entity) ?? [], now, item.temperature, MIN_SPAN.temperature, box.width, box.height);
     const humidity = this.config.humidity_graph !== false && item.config.humidity ? points(this.series.get(item.config.humidity) ?? [], now, item.humidity, MIN_SPAN.humidity, box.width, box.height) : [];
-    return b2`<svg class="curve" viewBox="0 0 ${box.width} ${box.height}" preserveAspectRatio="none" aria-hidden="true">
-            ${humidity.length ? w`<polyline class="hum" points=${line(humidity)} />` : A}
+    return b2`<svg
+            class="curve"
+            viewBox="0 0 ${box.width} ${box.height}"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            @pointermove=${(event) => this.tip(event, item, now, box.height)}
+            @pointerleave=${this.hideTip}
+            @pointercancel=${this.hideTip}
+        >
+            ${this.grid(now, box)} ${humidity.length ? w`<polyline class="hum" points=${line(humidity)} />` : A}
             ${temperature.length ? w`<polyline class="fill" points="0,${box.height} ${line(temperature)} ${box.width},${box.height}" />
                           <polyline class="temp" points=${line(temperature)} />` : A}
         </svg>`;
+  }
+  /** The curve's grid: its quarters across, and down it every six hours of the clock. */
+  grid(now, box) {
+    const since = now - HISTORY_HOURS * HOUR_MS2;
+    const hour = new Date(since);
+    hour.setMinutes(0, 0, 0);
+    const times = [];
+    for (let time = hour.getTime() + HOUR_MS2; time < now; time += HOUR_MS2) {
+      if (new Date(time).getHours() % 6 === 0) times.push(time);
+    }
+    return w`${[0.25, 0.5, 0.75].map((share) => w`<line class="grid" x1="0" x2=${box.width} y1=${share * box.height} y2=${share * box.height} />`)}
+            ${times.map((time) => {
+      const x2 = (time - since) / (now - since) * box.width;
+      return w`<line class="grid" x1=${x2} x2=${x2} y1="0" y2=${box.height} />`;
+    })}`;
+  }
+  /**
+   * The popup over a curve: the time under the mouse, the temperature and humidity nearest it, and a line down the curve
+   * with a dot on each line. Drawn by hand, not with the redraw of the card, as it follows every movement of the mouse. A
+   * finger's tap opens the item instead, as the curve is part of its button.
+   */
+  tip(event, item, now, height) {
+    const card = this.renderRoot.querySelector("ha-card");
+    const tip = card?.querySelector(":scope > .tip");
+    const marker = card?.querySelector(":scope > .marker");
+    if (!card || !tip || !marker || event.pointerType === "touch") return;
+    const curve = event.currentTarget;
+    const style = getComputedStyle(curve);
+    const outer = curve.getBoundingClientRect();
+    const border = (side) => px(style.getPropertyValue(`border-${side}-width`));
+    const box = {
+      left: outer.left + border("left"),
+      width: outer.width - border("left") - border("right"),
+      top: outer.top + border("top"),
+      height: outer.height - border("top") - border("bottom")
+    };
+    const since = now - HISTORY_HOURS * HOUR_MS2;
+    const at = since + Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * (now - since);
+    const temperature = readingAt(this.series.get(item.entity) ?? [], now, item.temperature, MIN_SPAN.temperature, at, height);
+    if (!temperature) return this.hideTip();
+    const humidityId = this.config.humidity_graph !== false ? item.config.humidity : void 0;
+    const humidity = humidityId ? readingAt(this.series.get(humidityId) ?? [], now, item.humidity, MIN_SPAN.humidity, at, height) : void 0;
+    const cardBox = card.getBoundingClientRect();
+    const left = cardBox.left + card.clientLeft;
+    const top = cardBox.top + card.clientTop;
+    const x2 = box.left - left + (temperature.time - since) / (now - since) * box.width;
+    marker.style.left = `${x2}px`;
+    marker.style.top = `${box.top - top}px`;
+    marker.style.height = `${box.height}px`;
+    const dot = (reading, kind) => Object.assign(document.createElement("b"), { className: kind, style: `top: ${reading.y / height * 100}%` });
+    marker.replaceChildren(document.createElement("span"), ...humidity ? [dot(humidity, "hum")] : [], dot(temperature, "temp"));
+    marker.hidden = false;
+    const readings = [
+      `${this.number(temperature.value, 1)} ${item.unit}`.trim(),
+      ...humidity ? [`${this.number(humidity.value, 0)} %`] : []
+    ].join(" \xB7 ");
+    tip.replaceChildren(
+      ...[this.when(temperature.time, now), readings].map(
+        (line) => Object.assign(document.createElement("div"), { textContent: line })
+      )
+    );
+    tip.hidden = false;
+    const half = tip.offsetWidth / 2;
+    tip.style.left = `${Math.min(card.clientWidth - half - 4, Math.max(half + 4, x2))}px`;
+    tip.style.top = `${box.top - top - 6}px`;
+  }
+  /** A time of the last 24 hours, with its weekday when it was not today. */
+  when(time, now) {
+    const today = new Date(time).toDateString() === new Date(now).toDateString();
+    return new Intl.DateTimeFormat(this.language(), {
+      ...today ? {} : { weekday: "short" },
+      hour: "numeric",
+      minute: "2-digit"
+    }).format(time);
   }
   moreInfo(entityId) {
     this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
@@ -2176,6 +2284,8 @@ var ClimateOverviewCard = class extends i4 {
                     --co-temperature: var(--orange-color, #ff9800);
                     --co-humidity: var(--blue-color, #2196f3);
                     --co-item: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+                    /* What each line of items grows by to fill the card's rows: a row's padding, a tile's curve, a chip's padding. */
+                    --co-line-share: 0px;
                 }
                 ha-card {
                     position: relative;
@@ -2186,7 +2296,6 @@ var ClimateOverviewCard = class extends i4 {
                     box-sizing: border-box;
                     transition: none;
                     container-type: inline-size;
-                    justify-content: space-between;
                 }
                 ha-card.bare {
                     justify-content: center;
@@ -2202,11 +2311,8 @@ var ClimateOverviewCard = class extends i4 {
                 ha-card.held .list-body {
                     padding-right: 6px;
                 }
-                /* Held less than a row taller than its content, the list keeps to its own height and the room is spread as on filled rows. */
-                ha-card.held.spread .list {
-                    flex: 0 1 auto;
-                }
-                .list-body {
+                .list-body,
+                .grp {
                     display: flex;
                     flex-direction: column;
                     gap: 8px;
@@ -2267,10 +2373,17 @@ var ClimateOverviewCard = class extends i4 {
                 .group {
                     font-size: 12px;
                     color: var(--secondary-text-color);
-                    margin: 4px 2px -2px;
+                    margin: 4px 7px -2px;
                     overflow: hidden;
                     text-overflow: ellipsis;
                     white-space: nowrap;
+                }
+                /* The group's name starts where its items' names do, at their border and padding. */
+                .group:has(+ .items.tiles) {
+                    margin-inline: 11px;
+                }
+                .group:has(+ .items.compact) {
+                    margin-inline: 9px;
                 }
                 .empty {
                     color: var(--secondary-text-color);
@@ -2281,12 +2394,16 @@ var ClimateOverviewCard = class extends i4 {
                     min-width: 0;
                     border: 1px solid transparent;
                 }
-                /* Outside its comfort range, an item stands out by its border and a tint of the same colour. */
+                /* Outside its comfort range, an item stands out by a 2 px border and a tint of the same colour. The border's
+                   second pixel is an outline, so the item's content stays where it is on the others, and is drawn over a
+                   tile's curve, which a shadow would go under. */
                 .item.warm,
                 .item.cold,
                 .item.humid {
                     --co-status: var(--co-warm);
-                    border: 2px solid var(--co-status);
+                    border-color: var(--co-status);
+                    outline: 1px solid var(--co-status);
+                    outline-offset: -2px;
                     background: color-mix(in srgb, var(--co-status) 12%, transparent);
                 }
                 .item.cold {
@@ -2359,11 +2476,20 @@ var ClimateOverviewCard = class extends i4 {
                 .sub ha-icon {
                     --mdc-icon-size: 13px;
                 }
+                /* The curve sits on a faint background with a grid, framed on every side in rows and along the top in tiles,
+                   whose own border frames the rest. */
                 .curve {
                     display: block;
                     overflow: visible;
+                    background: color-mix(in srgb, var(--secondary-text-color) 5%, transparent);
+                    --co-frame: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
                 }
-                .curve polyline {
+                .curve .grid {
+                    stroke: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+                    stroke-width: 1;
+                }
+                .curve polyline,
+                .curve line {
                     fill: none;
                     vector-effect: non-scaling-stroke;
                     stroke-linejoin: round;
@@ -2380,6 +2506,51 @@ var ClimateOverviewCard = class extends i4 {
                     stroke: color-mix(in srgb, var(--co-humidity) 55%, transparent);
                     stroke-width: 1.5;
                 }
+                .tip {
+                    position: absolute;
+                    z-index: 2;
+                    transform: translate(-50%, -100%);
+                    pointer-events: none;
+                    white-space: nowrap;
+                    padding: 4px 8px;
+                    border-radius: 6px;
+                    font-size: 12px;
+                    line-height: 1.4;
+                    background: var(--card-background-color, #fff);
+                    color: var(--primary-text-color);
+                    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+                    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+                }
+                .tip[hidden],
+                .marker[hidden] {
+                    display: none;
+                }
+                /* The hovered time's line down the curve and a dot on each of its lines. */
+                .marker {
+                    position: absolute;
+                    z-index: 1;
+                    width: 0;
+                    pointer-events: none;
+                }
+                .marker span {
+                    position: absolute;
+                    inset: 0 auto 0 -0.5px;
+                    width: 1px;
+                    background: color-mix(in srgb, var(--primary-text-color) 45%, transparent);
+                }
+                .marker b {
+                    position: absolute;
+                    left: -3px;
+                    width: 6px;
+                    height: 6px;
+                    margin-top: -3px;
+                    border-radius: 50%;
+                    background: var(--co-temperature);
+                    box-shadow: 0 0 0 2px var(--card-background-color, #fff);
+                }
+                .marker b.hum {
+                    background: var(--co-humidity);
+                }
 
                 /* Rows: the name over its details, the curve, the temperature and the humidity. */
                 .items.rows {
@@ -2387,20 +2558,34 @@ var ClimateOverviewCard = class extends i4 {
                     flex-direction: column;
                 }
                 .row {
+                    position: relative;
                     display: grid;
                     grid-template-columns: minmax(0, 1fr) 84px 88px 44px;
                     gap: 8px;
                     align-items: center;
-                    padding: 5px 6px;
-                    border-bottom-color: var(--divider-color);
-                }
-                .row:last-child {
-                    border-bottom-color: transparent;
-                }
-                .row.warm,
-                .row.cold,
-                .row.humid {
+                    padding: calc(6px + var(--co-line-share) / 2) 6px;
                     border-radius: 8px;
+                }
+                /* The divider is drawn over a row's top border, and left out next to an item outside its range, so no line
+                   runs into its border. */
+                .row + .row::before {
+                    content: "";
+                    position: absolute;
+                    top: -1px;
+                    left: 6px;
+                    right: 6px;
+                    height: 1px;
+                    background: var(--divider-color);
+                }
+                .row:is(.warm, .cold, .humid)::before,
+                .row:is(.warm, .cold, .humid) + .row::before {
+                    display: none;
+                }
+                .row:is(.warm, .cold, .humid) + .row:is(.warm, .cold, .humid) {
+                    margin-top: 4px;
+                }
+                .row .name {
+                    line-height: 18px;
                 }
                 /* A card of 380 px and less gives its room to the name. Its padding and border take 26 px. */
                 @container (max-width: 354px) {
@@ -2415,8 +2600,11 @@ var ClimateOverviewCard = class extends i4 {
                     min-width: 0;
                 }
                 .row .curve {
+                    box-sizing: border-box;
                     width: 100%;
-                    height: 26px;
+                    height: 28px;
+                    border: 1px solid var(--co-frame);
+                    border-radius: 4px;
                 }
                 .t-cell {
                     display: flex;
@@ -2469,8 +2657,26 @@ var ClimateOverviewCard = class extends i4 {
                     font-size: 13px;
                     letter-spacing: 0;
                 }
+                /* The humidity has a line of its own, so the tiles and chips side by side show their readings alike, however
+                   wide each temperature is. */
+                .tile .h,
+                .chip .h {
+                    flex-basis: 100%;
+                }
                 .tile .h {
                     font-size: 13px;
+                }
+                /* An icon's glyph starts where its box does plus the side its drawing leaves empty: 6 of 24 units on
+                   mdi:water-percent, 5 on mdi:fire and 2 to 3 on the other thermostat icons, so each is moved back by that
+                   to line up with the text. */
+                .tile .h ha-icon {
+                    margin-left: -4px;
+                }
+                .tile .sub ha-icon {
+                    margin-left: -1px;
+                }
+                .tile .sub .thermo.heating {
+                    margin-left: -3px;
                 }
                 .tile .arrow {
                     --mdc-icon-size: 18px;
@@ -2481,10 +2687,14 @@ var ClimateOverviewCard = class extends i4 {
                 /* A tile stretched to a taller neighbour's height keeps its curve along its bottom. */
                 .tile .curve {
                     width: calc(100% + 20px);
-                    height: 32px;
+                    height: calc(32px + var(--co-line-share));
                     margin: auto -10px 0;
-                    padding-top: 4px;
+                    border-top: 1px solid var(--co-frame);
                     box-sizing: content-box;
+                }
+                /* What comes before the curve keeps clear of it, however far the curve is pushed down. */
+                .tile > :has(+ .curve) {
+                    margin-bottom: 6px;
                 }
 
                 /* Compact: the name over the readings, as many to a line as fit. */
@@ -2496,7 +2706,7 @@ var ClimateOverviewCard = class extends i4 {
                 .chip {
                     display: flex;
                     flex-direction: column;
-                    padding: 5px 8px;
+                    padding: calc(5px + var(--co-line-share) / 2) 8px;
                     border-radius: 10px;
                     background: var(--co-item);
                     border-color: var(--divider-color);
@@ -2506,7 +2716,6 @@ var ClimateOverviewCard = class extends i4 {
                     line-height: 15px;
                     color: var(--secondary-text-color);
                 }
-                /* A narrow chip puts the humidity under the temperature rather than cut it off. */
                 .chip .v {
                     display: flex;
                     flex-wrap: wrap;
@@ -2554,7 +2763,10 @@ __decorateClass([
 ], ClimateOverviewCard.prototype, "filled", 2);
 __decorateClass([
   r5()
-], ClimateOverviewCard.prototype, "spare", 2);
+], ClimateOverviewCard.prototype, "share", 2);
+__decorateClass([
+  r5()
+], ClimateOverviewCard.prototype, "lines", 2);
 ClimateOverviewCard = __decorateClass([
   t3("climate-overview-card")
 ], ClimateOverviewCard);

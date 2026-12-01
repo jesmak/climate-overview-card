@@ -257,6 +257,19 @@ export function bounds(values: number[], span: number): [number, number] {
     return [low, high];
 }
 
+/** A curve's readings: the last 24 hours up to now, ending at the reading now. */
+export function shownSeries(series: Series, now: number, current: number | null): Series {
+    const since = now - HISTORY_HOURS * HOUR_MS;
+    const shown: Series = series.filter(([time]) => time >= since && time <= now);
+    if (current !== null) shown.push([now, current]);
+    return shown;
+}
+
+/** Where `value` is drawn in a box `height` tall, from the top, with a pixel of room at the top and bottom for the stroke. */
+function drawnY(value: number, [low, high]: [number, number], height: number): number {
+    return height - 1 - ((value - low) / (high - low)) * (height - 2);
+}
+
 /** The points of a curve in a box `width` by `height`, the last 24 hours across, ending at the reading now. */
 export function points(
     series: Series,
@@ -266,19 +279,37 @@ export function points(
     width: number,
     height: number,
 ): [number, number][] {
-    const since = now - HISTORY_HOURS * HOUR_MS;
-    const shown: Series = series.filter(([time]) => time >= since && time <= now);
-    if (current !== null) shown.push([now, current]);
+    const shown = shownSeries(series, now, current);
     if (shown.length < 2) return [];
-    const [low, high] = bounds(
+    const since = now - HISTORY_HOURS * HOUR_MS;
+    const range = bounds(
         shown.map(([, value]) => value),
         span,
     );
-    // A pixel of room at the top and bottom, so the line's stroke isn't cut off at the extremes.
-    return shown.map(([time, value]) => [
-        ((time - since) / (now - since)) * width,
-        height - 1 - ((value - low) / (high - low)) * (height - 2),
-    ]);
+    return shown.map(([time, value]) => [((time - since) / (now - since)) * width, drawnY(value, range, height)]);
+}
+
+/**
+ * The reading of a curve nearest to `at`, and its place in a box `height` tall, as `points` draws it, or undefined for a
+ * curve too short to draw.
+ */
+export function readingAt(
+    series: Series,
+    now: number,
+    current: number | null,
+    span: number,
+    at: number,
+    height: number,
+): { time: number; value: number; y: number } | undefined {
+    const shown = shownSeries(series, now, current);
+    if (shown.length < 2) return undefined;
+    let [time, value] = shown[0]!;
+    for (const [t, v] of shown) if (Math.abs(t - at) < Math.abs(time - at)) [time, value] = [t, v];
+    const range = bounds(
+        shown.map(([, v]) => v),
+        span,
+    );
+    return { time, value, y: drawnY(value, range, height) };
 }
 
 function isSensor(hass: HomeAssistant, entity: string, deviceClass: string): boolean {
