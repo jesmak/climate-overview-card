@@ -5,6 +5,7 @@ import {
     areaOf,
     batteryOf,
     bounds,
+    curveBounds,
     sensorsByUnit,
     extremes,
     groupsOf,
@@ -176,6 +177,13 @@ describe("curve", () => {
         expect(bounds([10, 20], 2)).toEqual([10, 20]);
     });
 
+    it("keeps a widened curve inside its limits, without cutting off a value", () => {
+        expect(bounds([95, 99], 25, [0, 100])).toEqual([75, 100]);
+        expect(bounds([2, 4], 25, [0, 100])).toEqual([0, 25]);
+        expect(bounds([101, 103], 25, [0, 100])).toEqual([78, 103]);
+        expect(bounds([40, 50], 25, [0, 100])).toEqual([32.5, 57.5]);
+    });
+
     it("runs across the last 24 hours to the reading now, inside a pixel of the box's edges", () => {
         const series: Series = [
             [NOW - 30 * HOUR, 99],
@@ -187,6 +195,16 @@ describe("curve", () => {
             [100, 1],
         ]);
         expect(points([], NOW, 22, 2, 100, 30)).toEqual([]);
+    });
+
+    it("gives the bottom and top the curve is drawn between, for its scale", () => {
+        const series: Series = [
+            [NOW - 30 * HOUR, 99],
+            [NOW - 20 * HOUR, 18],
+        ];
+        expect(curveBounds(series, NOW, 22, 2)).toEqual([18, 22]);
+        expect(curveBounds(series, NOW, 20, 5)).toEqual([16.5, 21.5]);
+        expect(curveBounds([], NOW, 22, 2)).toBeUndefined();
     });
 
     it("gives the reading nearest the pointer, where its curve draws it", () => {

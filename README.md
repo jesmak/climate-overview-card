@@ -46,7 +46,7 @@ Every option is in the visual editor, except the three that set a height, which 
 | Name                | Type    | Description                                                                                                                                                            | Default            |
 | ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | `items`             | list    | The sensors, each as in the table below                                                                                                                                |                    |
-| `title`             | string  | The card's title. An empty string hides it                                                                                                                             | Climate            |
+| `title`             | string  | The card's title. An empty string or a single space hides it, and the room it takes                                                                                    | Climate            |
 | `layout`            | string  | `rows`, `tiles` or `compact`                                                                                                                                           | `rows`             |
 | `columns`           | number  | The tiles' columns, 1 to 6, or `auto` for as many as fit. Only for `tiles`                                                                                             | `auto`             |
 | `trend`             | boolean | A trend arrow after the temperature                                                                                                                                    | `true`             |
@@ -84,14 +84,17 @@ Each item of `items`:
 | `humidity_max`    | number | With `comfort: own`, the item's own highest comfortable humidity                                                   |                             |
 
 An item without a name is named after its sensor's area, or after the sensor's device when another unnamed item is in
-the same area. Tapping an item opens its temperature sensor's details.
+the same area. A name of a single space hides it, as on a card whose title already says what its one item is. When
+every item's name is blank, tiles leave out the name line, which keeps the card lower. Tapping an item opens its
+temperature sensor's details.
 
 ## What it shows
 
 Each item shows its temperature, and its humidity when it has a humidity sensor. In rows and tiles it also shows a curve
 of the last 24 hours, with the humidity's behind the temperature's, each scaled to its own values. A curve spans at least
-5 °C (9 °F) or 25 % from bottom to top, so a change of a few tenths stays small on it. Pointing at the curve with a
-mouse shows the time there with the temperature and humidity, a line down the curve and a dot on each line. A tap opens
+5 °C (9 °F) or 25 % from bottom to top, so a change of a few tenths stays small on it, and the humidity's stays
+between 0 and 100 %. A tile's curve that has grown to 64 pixels or more shows its scale, the temperature's top and
+bottom on the left and the humidity's on the right. Pointing at the curve with a mouse shows the time there with the temperature and humidity, a line down the curve and a dot on each line. A tap opens
 the sensor, as the rest of the item does. Under the name come the last 24 hours' lowest and highest temperature and the
 thermostat's mode and target, its icon a flame while it heats and a snowflake while it cools.
 
@@ -142,6 +145,8 @@ card fetches them again every five minutes.
 
 The card takes a whole section, and its layout follows the card's width. Rows give the name more room on a card
 of 380 pixels or less, and tiles take as many columns as fit, at least 140 pixels each, unless `columns` sets them.
+With fewer tiles than fit, they share the whole width. When every tile has room to spare for its humidity, lowest and
+highest and thermostat beside its temperature, they go on the temperature's line, and the curve gets the room.
 
 On automatic rows in a sections view the card takes the whole rows its items need, so the cards under it stay on the
 rows, or with `row_step: half` half rows. The items then grow alike to fill them, rows and chips by their padding and

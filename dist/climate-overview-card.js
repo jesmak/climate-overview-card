@@ -1143,15 +1143,18 @@ function trendOf(series, now, current, threshold) {
   if (change < -threshold) return "down";
   return "flat";
 }
-function bounds(values, span) {
+function bounds(values, span, limits) {
   let low = Math.min(...values);
   let high = Math.max(...values);
-  if (high - low < span) {
-    const middle = (high + low) / 2;
-    low = middle - span / 2;
-    high = middle + span / 2;
-  }
-  return [low, high];
+  if (high - low >= span) return [low, high];
+  const [lowest, highest] = [low, high];
+  const middle = (high + low) / 2;
+  low = middle - span / 2;
+  high = middle + span / 2;
+  let shift = 0;
+  if (limits && high > limits[1]) shift = -Math.min(high - limits[1], high - highest);
+  else if (limits && low < limits[0]) shift = Math.min(limits[0] - low, lowest - low);
+  return [low + shift, high + shift];
 }
 function shownSeries(series, now, current) {
   const since = now - HISTORY_HOURS * HOUR_MS;
@@ -1162,24 +1165,34 @@ function shownSeries(series, now, current) {
 function drawnY(value, [low, high], height) {
   return height - 1 - (value - low) / (high - low) * (height - 2);
 }
-function points(series, now, current, span, width, height) {
+function points(series, now, current, span, width, height, limits) {
   const shown = shownSeries(series, now, current);
   if (shown.length < 2) return [];
   const since = now - HISTORY_HOURS * HOUR_MS;
   const range = bounds(
     shown.map(([, value]) => value),
-    span
+    span,
+    limits
   );
   return shown.map(([time, value]) => [(time - since) / (now - since) * width, drawnY(value, range, height)]);
 }
-function readingAt(series, now, current, span, at, height) {
+function curveBounds(series, now, current, span, limits) {
+  const shown = shownSeries(series, now, current);
+  return shown.length < 2 ? void 0 : bounds(
+    shown.map(([, value]) => value),
+    span,
+    limits
+  );
+}
+function readingAt(series, now, current, span, at, height, limits) {
   const shown = shownSeries(series, now, current);
   if (shown.length < 2) return void 0;
   let [time, value] = shown[0];
   for (const [t6, v3] of shown) if (Math.abs(t6 - at) < Math.abs(time - at)) [time, value] = [t6, v3];
   const range = bounds(
     shown.map(([, v3]) => v3),
-    span
+    span,
+    limits
   );
   return { time, value, y: drawnY(value, range, height) };
 }
@@ -1829,10 +1842,16 @@ registry.customCards.push({
 var HOUR_MS2 = 36e5;
 var LAYOUTS = ["rows", "tiles", "compact"];
 var HEADER_PX = 34;
-var ITEM_PX = { rows: 47, tiles: 154, compact: 54 };
+var ITEM_PX = { rows: 47, tiles: 106, compact: 54 };
+var TILE_LINE_PX = 16;
 var FRAME_PX = 24;
+var INLINE_GAP_PX = 12;
+var INLINE_SPARE_PX = 24;
+var SCALE_MIN_PX = 64;
 var ROW_CURVE = { width: 100, height: 26 };
 var TILE_CURVE = { width: 100, height: 32 };
+var HUMIDITY_LIMITS = [0, 100];
+var blank = (name) => !name.trim();
 var px = (value) => parseFloat(value) || 0;
 var CARD_PARTS = [".hd", ".list"].map((part) => `:scope > ${part}`).join(", ");
 var ClimateOverviewCard = class extends i4 {
@@ -1843,6 +1862,8 @@ var ClimateOverviewCard = class extends i4 {
     this.filled = 0;
     this.share = 0;
     this.lines = 0;
+    this.scrolls = false;
+    this.inline = false;
     this.fetchedFor = "";
     this.fetchedAt = 0;
     this.fetching = false;
@@ -1887,11 +1908,28 @@ var ClimateOverviewCard = class extends i4 {
     return this.config?.layout ?? "rows";
   }
   minimumHeight() {
-    return FRAME_PX + (this.hasHeader() ? HEADER_PX : 0) + ITEM_PX[this.layoutOf()];
+    const layout = this.layoutOf();
+    return FRAME_PX + (this.hasHeader() ? HEADER_PX : 0) + ITEM_PX[layout] + (layout === "tiles" ? this.tileLines() * TILE_LINE_PX : 0);
+  }
+  /**
+   * The lines a tile can have over its readings and curve, from the configuration alone: the name unless every item's is
+   * blank, the lowest and highest, and the thermostat where an item has one.
+   */
+  tileLines() {
+    const config = this.config ?? {};
+    const items = config.items ?? [];
+    const named = !items.length || items.some((item) => item.name === void 0 || !blank(item.name));
+    const thermostat = config.thermostat !== false && items.some((item) => item.climate);
+    return Number(named) + Number(config.min_max !== false) + Number(thermostat);
   }
   hasHeader() {
     const config = this.config ?? {};
-    return config.title !== "" || config.comfort !== false && config.summary !== false;
+    return this.shownTitle() !== "" || config.comfort !== false && config.summary !== false;
+  }
+  /** The title shown: the default when none is set, and none for an empty or blank one, which takes no room. */
+  shownTitle() {
+    const title = this.config?.title;
+    return title === void 0 ? this.text("common.title") : blank(title) ? "" : title;
   }
   connectedCallback() {
     super.connectedCallback();
@@ -1995,13 +2033,61 @@ var ClimateOverviewCard = class extends i4 {
     const card = this.renderRoot.querySelector("ha-card");
     if (!card || !card.clientWidth) return;
     const scale = drawnScale(card);
+    const inline = this.tilesFitInline(card, scale);
+    if (inline !== this.inline) {
+      this.inline = inline;
+      return;
+    }
     const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
     const held = !limit && Boolean(this.heightStyle());
     if (!limit && !held) {
       if (this.filled) this.filled = 0;
       if (this.share) this.share = 0;
+      if (this.scrolls) this.scrolls = false;
       return;
     }
+    const list = card.querySelector(":scope > .list");
+    list?.classList.remove("scrolls");
+    let content = this.contentHeight(card, scale);
+    const height = card.getBoundingClientRect().height / scale;
+    const scrolls = held && content > height + 0.5;
+    if (scrolls) {
+      list?.classList.add("scrolls");
+      content = this.contentHeight(card, scale);
+    }
+    const lines = this.lineCount(card);
+    const filled = held ? 0 : filledHeight(content, this.config ?? {}, limit);
+    const spare = spareRoom(held ? height : filled, content);
+    const share = lines ? spare / lines : 0;
+    if (filled !== this.filled) this.filled = filled;
+    if (share !== this.share) this.share = share;
+    if (lines !== this.lines) this.lines = lines;
+    if (scrolls !== this.scrolls) this.scrolls = scrolls;
+  }
+  /**
+   * Whether every tile's temperature and details, laid end to end with their gaps, fit its width with room to spare.
+   * The texts are measured as they are, whichever layout is drawn, as their widths are the same in both, so the choice
+   * never flips back and forth. All tiles take the same layout, so tiles side by side show their readings alike.
+   */
+  tilesFitInline(card, scale) {
+    if (this.layoutOf() !== "tiles") return false;
+    const tiles = [...card.querySelectorAll(".tile")];
+    const width = (element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getBoundingClientRect().width / scale;
+    };
+    return tiles.length > 0 && tiles.every((tile) => {
+      const head = tile.querySelector(".head");
+      const v3 = head?.querySelector(".v");
+      if (!head || !v3) return false;
+      const parts = [v3, ...head.querySelector(".details")?.children ?? []];
+      const need = parts.reduce((sum, part) => sum + width(part), 0) + (parts.length - 1) * INLINE_GAP_PX;
+      return need + INLINE_SPARE_PX <= head.clientWidth;
+    });
+  }
+  /** The height the card's parts need, without what the last render gave each line of items. */
+  contentHeight(card, scale) {
     const style = getComputedStyle(card);
     let content = px(style.borderTopWidth) + px(style.borderBottomWidth) + px(style.paddingTop) + px(style.paddingBottom);
     const parts = [...card.querySelectorAll(CARD_PARTS)];
@@ -2011,14 +2097,7 @@ var ClimateOverviewCard = class extends i4 {
       content += px(partStyle.marginTop) + (measured?.getBoundingClientRect().height ?? 0) / scale + px(partStyle.marginBottom);
     }
     content += Math.max(0, parts.length - 1) * px(style.rowGap);
-    content -= this.share * this.lines;
-    const lines = this.lineCount(card);
-    const filled = held ? 0 : filledHeight(content, this.config ?? {}, limit);
-    const spare = spareRoom(held ? card.getBoundingClientRect().height / scale : filled, content);
-    const share = lines ? spare / lines : 0;
-    if (filled !== this.filled) this.filled = filled;
-    if (share !== this.share) this.share = share;
-    if (lines !== this.lines) this.lines = lines;
+    return content - this.share * this.lines;
   }
   /** The lines of items: each row in rows, and each line of the grid in tiles and compact. */
   lineCount(card) {
@@ -2036,11 +2115,11 @@ var ClimateOverviewCard = class extends i4 {
     const share = this.share;
     const style = [filledStyle(this.config, this.layout, this.minimumHeight(), this.filled), share ? `--co-line-share: ${share}px` : ""].filter(Boolean).join("; ");
     const header = this.hasHeader();
-    const classes = [held && "held", header ? "headed" : "bare"].filter(Boolean).join(" ");
+    const classes = [held && "held", header ? "headed" : "bare", this.inline && "inline"].filter(Boolean).join(" ");
     const now = Date.now();
     return b2`<ha-card class=${classes} style=${style}>
             ${header ? this.header() : A}
-            <div class="list">
+            <div class="list ${held && this.scrolls ? "scrolls" : ""}">
                 <div class="list-body">
                     ${this.items.length ? groupsOf(this.items).map(
       (group) => b2`<div class="grp">
@@ -2067,7 +2146,7 @@ var ClimateOverviewCard = class extends i4 {
   }
   header() {
     const config = this.config;
-    const title = config.title ?? this.text("common.title");
+    const title = this.shownTitle();
     const count = this.items.filter(outside).length;
     const summary = config.comfort !== false && config.summary !== false ? count ? this.format(
       this.text(
@@ -2094,11 +2173,7 @@ var ClimateOverviewCard = class extends i4 {
                   >` : A;
     const trend = config.trend !== false ? this.trend(item, now) : A;
     const name = b2`<span class="name"
-            ><span class="n" title=${item.name}>${item.name}</span>${batteryLow(config, item) ? b2`<ha-icon
-                          class="battery"
-                          icon="mdi:battery-alert-variant-outline"
-                          title=${this.format(this.text("common.battery_low"), { level: Math.round(item.battery) })}
-                      ></ha-icon>` : A}</span
+            ><span class="n" title=${item.name}>${item.name}</span>${batteryLow(config, item) ? this.battery(item) : A}</span
         >`;
     const open = () => this.moreInfo(item.entity);
     const label = `${item.name} ${item.temperature === null ? this.text("common.unavailable") : this.temperature(item)}`;
@@ -2111,12 +2186,18 @@ var ClimateOverviewCard = class extends i4 {
     const minMax = config.min_max !== false ? this.minMax(item, now) : "";
     const thermostat = config.thermostat !== false ? this.thermostat(item) : void 0;
     if (layout === "tiles") {
+      const unnamed = this.items.every((each) => blank(each.name));
+      const battery = unnamed && batteryLow(config, item) ? this.battery(item) : A;
+      const details = humidity !== A || minMax || thermostat;
       return b2`<button class="item tile ${statusClass}" aria-label=${label} @click=${open}>
-                ${name}
-                <span class="v">${temperature}${trend}${humidity}</span>
-                ${minMax ? b2`<span class="sub">${minMax}</span>` : A}
-                ${thermostat ? b2`<span class="sub">${thermostat.icon}${thermostat.text}</span>` : A}
-                ${this.curve(item, now, TILE_CURVE)}
+                ${unnamed ? A : name}
+                <span class="head">
+                    <span class="v">${temperature}${trend}${battery}</span>
+                    ${details ? b2`<span class="details"
+                                  >${humidity}${minMax ? b2`<span class="sub">${minMax}</span>` : A}${thermostat ? b2`<span class="sub">${thermostat.icon}${thermostat.text}</span>` : A}</span
+                              >` : A}
+                </span>
+                ${this.tilePlot(item, now)}
             </button>`;
     }
     const sub = [minMax, thermostat?.text].filter(Boolean).join(" \xB7 ");
@@ -2126,6 +2207,29 @@ var ClimateOverviewCard = class extends i4 {
             <span class="t-cell">${temperature}${trend}</span>
             ${humidity}
         </button>`;
+  }
+  battery(item) {
+    return b2`<ha-icon
+            class="battery"
+            icon="mdi:battery-alert-variant-outline"
+            title=${this.format(this.text("common.battery_low"), { level: Math.round(item.battery) })}
+        ></ha-icon>`;
+  }
+  /**
+   * A tile's curve, and once it has grown tall enough, its scale: the temperature's top and bottom on the left and the
+   * humidity's on the right.
+   */
+  tilePlot(item, now) {
+    const scaled = TILE_CURVE.height + this.share >= SCALE_MIN_PX;
+    const temperature = scaled ? curveBounds(this.series.get(item.entity) ?? [], now, item.temperature, temperatureSpan(item.unit)) : void 0;
+    const humidityId = this.config.humidity_graph !== false ? item.config.humidity : void 0;
+    const humidity = scaled && humidityId ? curveBounds(this.series.get(humidityId) ?? [], now, item.humidity, MIN_SPAN.humidity, HUMIDITY_LIMITS) : void 0;
+    const label = (value, side, digits, unit) => b2`<span class="scale ${side}">${this.number(value, digits)}${unit}</span>`;
+    return b2`<span class="plot">
+            ${this.curve(item, now, TILE_CURVE)}
+            ${temperature ? [label(temperature[1], "scale-t top", 1, "\xB0"), label(temperature[0], "scale-t bottom", 1, "\xB0")] : A}
+            ${humidity ? [label(humidity[1], "scale-h top", 0, " %"), label(humidity[0], "scale-h bottom", 0, " %")] : A}
+        </span>`;
   }
   temperature(item) {
     return `${this.number(item.temperature, 1)} ${item.unit}`.trim();
@@ -2177,7 +2281,15 @@ var ClimateOverviewCard = class extends i4 {
       box.width,
       box.height
     );
-    const humidity = this.config.humidity_graph !== false && item.config.humidity ? points(this.series.get(item.config.humidity) ?? [], now, item.humidity, MIN_SPAN.humidity, box.width, box.height) : [];
+    const humidity = this.config.humidity_graph !== false && item.config.humidity ? points(
+      this.series.get(item.config.humidity) ?? [],
+      now,
+      item.humidity,
+      MIN_SPAN.humidity,
+      box.width,
+      box.height,
+      HUMIDITY_LIMITS
+    ) : [];
     return b2`<svg
             class="curve"
             viewBox="0 0 ${box.width} ${box.height}"
@@ -2232,7 +2344,7 @@ var ClimateOverviewCard = class extends i4 {
     const temperature = readingAt(this.series.get(item.entity) ?? [], now, item.temperature, temperatureSpan(item.unit), at, height);
     if (!temperature) return this.hideTip();
     const humidityId = this.config.humidity_graph !== false ? item.config.humidity : void 0;
-    const humidity = humidityId ? readingAt(this.series.get(humidityId) ?? [], now, item.humidity, MIN_SPAN.humidity, at, height) : void 0;
+    const humidity = humidityId ? readingAt(this.series.get(humidityId) ?? [], now, item.humidity, MIN_SPAN.humidity, at, height, HUMIDITY_LIMITS) : void 0;
     const cardBox = card.getBoundingClientRect();
     const left = cardBox.left + card.clientLeft;
     const top = cardBox.top + card.clientTop;
@@ -2316,9 +2428,12 @@ var ClimateOverviewCard = class extends i4 {
                     min-height: 0;
                     overflow-y: auto;
                     scrollbar-width: thin;
+                }
+                /* Only a list that needs more room than it has keeps its scrollbar's room, and a little more beside it. */
+                ha-card.held .list.scrolls {
                     scrollbar-gutter: stable;
                 }
-                ha-card.held .list-body {
+                ha-card.held .list.scrolls .list-body {
                     padding-right: 6px;
                 }
                 .list-body,
@@ -2634,7 +2749,7 @@ var ClimateOverviewCard = class extends i4 {
                 /* Tiles: the name, the readings, the details and the curve along the bottom. */
                 .items.tiles {
                     display: grid;
-                    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+                    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
                     gap: 8px;
                 }
                 .tile {
@@ -2651,9 +2766,32 @@ var ClimateOverviewCard = class extends i4 {
                     line-height: 16px;
                     color: var(--secondary-text-color);
                 }
+                /* The temperature over its details, each on a line of its own, so the tiles side by side show their readings
+                   alike, however wide each temperature is. With room for them all, the details go on the temperature's line,
+                   at the tile's right edge. */
+                .tile .head,
+                .tile .details {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: flex-start;
+                    min-width: 0;
+                }
+                ha-card.inline .tile .head {
+                    flex-direction: row;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 12px;
+                }
+                ha-card.inline .tile .details {
+                    flex-direction: row;
+                    align-items: center;
+                    gap: 12px;
+                }
+                ha-card.inline .tile .sub {
+                    margin-top: 0;
+                }
                 .tile .v {
                     display: flex;
-                    flex-wrap: wrap;
                     align-items: center;
                     column-gap: 6px;
                     margin-top: 2px;
@@ -2667,9 +2805,8 @@ var ClimateOverviewCard = class extends i4 {
                     font-size: 13px;
                     letter-spacing: 0;
                 }
-                /* The humidity has a line of its own, so the tiles and chips side by side show their readings alike, however
-                   wide each temperature is. */
-                .tile .h,
+                /* The humidity has a line of its own, so the chips side by side show their readings alike, however wide each
+                   temperature is. */
                 .chip .h {
                     flex-basis: 100%;
                 }
@@ -2695,16 +2832,45 @@ var ClimateOverviewCard = class extends i4 {
                     margin-top: 1px;
                 }
                 /* A tile stretched to a taller neighbour's height keeps its curve along its bottom. */
-                .tile .curve {
+                .tile .plot {
+                    position: relative;
+                    display: block;
                     width: calc(100% + 20px);
-                    height: calc(32px + var(--co-line-share));
                     margin: auto -10px 0;
+                }
+                .tile .curve {
+                    width: 100%;
+                    height: calc(32px + var(--co-line-share));
                     border-top: 1px solid var(--co-frame);
                     box-sizing: content-box;
                 }
                 /* What comes before the curve keeps clear of it, however far the curve is pushed down. */
-                .tile > :has(+ .curve) {
+                .tile > :has(+ .plot) {
                     margin-bottom: 6px;
+                }
+                /* The scale sits in the curve's corners, under the mouse's popup and out of the way of its pointer. */
+                .scale {
+                    position: absolute;
+                    pointer-events: none;
+                    font-size: 10px;
+                    line-height: 12px;
+                    padding: 0 8px;
+                    opacity: 0.8;
+                }
+                .scale.scale-t {
+                    left: 0;
+                    color: var(--co-temperature);
+                }
+                .scale.scale-h {
+                    right: 0;
+                    color: var(--co-humidity);
+                }
+                /* Clear of the tile's rounded corners, 12 px in radius, by a few pixels. */
+                .scale.top {
+                    top: 4px;
+                }
+                .scale.bottom {
+                    bottom: 4px;
                 }
 
                 /* Compact: the name over the readings, as many to a line as fit. */
@@ -2777,6 +2943,12 @@ __decorateClass([
 __decorateClass([
   r5()
 ], ClimateOverviewCard.prototype, "lines", 2);
+__decorateClass([
+  r5()
+], ClimateOverviewCard.prototype, "scrolls", 2);
+__decorateClass([
+  r5()
+], ClimateOverviewCard.prototype, "inline", 2);
 ClimateOverviewCard = __decorateClass([
   t3("climate-overview-card")
 ], ClimateOverviewCard);

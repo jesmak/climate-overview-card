@@ -250,16 +250,23 @@ export function trendOf(series: Series, now: number, current: number | null, thr
     return "flat";
 }
 
-/** The curve's bottom and top: its lowest and highest values, widened evenly to at least `span`. */
-export function bounds(values: number[], span: number): [number, number] {
+/**
+ * The curve's bottom and top: its lowest and highest values, widened evenly to at least `span`, and moved back inside
+ * `limits` where the widening took them past one, as a humidity's past 100 %.
+ */
+export function bounds(values: number[], span: number, limits?: [number, number]): [number, number] {
     let low = Math.min(...values);
     let high = Math.max(...values);
-    if (high - low < span) {
-        const middle = (high + low) / 2;
-        low = middle - span / 2;
-        high = middle + span / 2;
-    }
-    return [low, high];
+    if (high - low >= span) return [low, high];
+    const [lowest, highest] = [low, high];
+    const middle = (high + low) / 2;
+    low = middle - span / 2;
+    high = middle + span / 2;
+    // Never so far that a value falls outside the curve.
+    let shift = 0;
+    if (limits && high > limits[1]) shift = -Math.min(high - limits[1], high - highest);
+    else if (limits && low < limits[0]) shift = Math.min(limits[0] - low, lowest - low);
+    return [low + shift, high + shift];
 }
 
 /** A curve's readings: the last 24 hours up to now, ending at the reading now. */
@@ -283,6 +290,7 @@ export function points(
     span: number,
     width: number,
     height: number,
+    limits?: [number, number],
 ): [number, number][] {
     const shown = shownSeries(series, now, current);
     if (shown.length < 2) return [];
@@ -290,8 +298,27 @@ export function points(
     const range = bounds(
         shown.map(([, value]) => value),
         span,
+        limits,
     );
     return shown.map(([time, value]) => [((time - since) / (now - since)) * width, drawnY(value, range, height)]);
+}
+
+/** The bottom and top of a curve as `points` draws it, or undefined for a curve too short to draw. */
+export function curveBounds(
+    series: Series,
+    now: number,
+    current: number | null,
+    span: number,
+    limits?: [number, number],
+): [number, number] | undefined {
+    const shown = shownSeries(series, now, current);
+    return shown.length < 2
+        ? undefined
+        : bounds(
+              shown.map(([, value]) => value),
+              span,
+              limits,
+          );
 }
 
 /**
@@ -305,6 +332,7 @@ export function readingAt(
     span: number,
     at: number,
     height: number,
+    limits?: [number, number],
 ): { time: number; value: number; y: number } | undefined {
     const shown = shownSeries(series, now, current);
     if (shown.length < 2) return undefined;
@@ -313,6 +341,7 @@ export function readingAt(
     const range = bounds(
         shown.map(([, v]) => v),
         span,
+        limits,
     );
     return { time, value, y: drawnY(value, range, height) };
 }
