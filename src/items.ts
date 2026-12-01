@@ -3,7 +3,7 @@
  * its thermostat and battery, and from the recorder its last 24 hours, the lowest and highest reading in them and which
  * way the temperature is going. Also the items an editor fills in from the areas.
  */
-import { CELSIUS, DEFAULT_BATTERY_THRESHOLD, DEFAULT_HUMIDITY, FAHRENHEIT, HISTORY_HOURS } from "./const";
+import { CELSIUS, DEFAULT_BATTERY_THRESHOLD, DEFAULT_HUMIDITY, FAHRENHEIT, HISTORY_HOURS, MIN_SPAN } from "./const";
 import type { HassEntity, HomeAssistant } from "./hass";
 import type { ClimateOverviewCardConfig, ComfortBounds, ItemConfig } from "./types";
 
@@ -51,6 +51,11 @@ export function numberOf(state: HassEntity | undefined): number | null {
 
 function isFahrenheit(unit: string): boolean {
     return unit === "°F";
+}
+
+/** The least a temperature curve spans in `unit`. */
+export function temperatureSpan(unit: string): number {
+    return isFahrenheit(unit) ? MIN_SPAN.fahrenheit : MIN_SPAN.celsius;
 }
 
 /** The card's own defaults for the temperature's unit, overridden by what the configuration sets. */

@@ -23,6 +23,7 @@ import {
     outside,
     points,
     readingAt,
+    temperatureSpan,
     seriesFromHistory,
     seriesFromStatistics,
     sensorsByUnit,
@@ -488,7 +489,14 @@ export class ClimateOverviewCard extends LitElement {
     /** The last 24 hours' temperature, and the humidity's behind it, each scaled to its own values. */
     private curve(item: Item, now: number, box: { width: number; height: number }): TemplateResult {
         const line = (list: [number, number][]) => list.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
-        const temperature = points(this.series.get(item.entity) ?? [], now, item.temperature, MIN_SPAN.temperature, box.width, box.height);
+        const temperature = points(
+            this.series.get(item.entity) ?? [],
+            now,
+            item.temperature,
+            temperatureSpan(item.unit),
+            box.width,
+            box.height,
+        );
         const humidity =
             this.config!.humidity_graph !== false && item.config.humidity
                 ? points(this.series.get(item.config.humidity) ?? [], now, item.humidity, MIN_SPAN.humidity, box.width, box.height)
@@ -551,7 +559,7 @@ export class ClimateOverviewCard extends LitElement {
         };
         const since = now - HISTORY_HOURS * HOUR_MS;
         const at = since + Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * (now - since);
-        const temperature = readingAt(this.series.get(item.entity) ?? [], now, item.temperature, MIN_SPAN.temperature, at, height);
+        const temperature = readingAt(this.series.get(item.entity) ?? [], now, item.temperature, temperatureSpan(item.unit), at, height);
         if (!temperature) return this.hideTip();
         const humidityId = this.config!.humidity_graph !== false ? item.config.humidity : undefined;
         const humidity = humidityId

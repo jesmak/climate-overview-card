@@ -22,5 +22,8 @@ export const HISTORY_HOURS = 24;
 /** How often the statistics are fetched again. The recorder writes a 5-minute row every 5 minutes. */
 export const REFETCH_MS = 5 * 60_000;
 
-/** A curve is at least this tall in its unit, so a steady room's noise doesn't fill the whole curve. */
-export const MIN_SPAN = { temperature: 2, humidity: 10 };
+/**
+ * How much a curve spans from its bottom to its top at the least, by unit, so a change of a few tenths stays as small on
+ * the curve as it is in the room.
+ */
+export const MIN_SPAN = { celsius: 5, fahrenheit: 9, humidity: 25 };

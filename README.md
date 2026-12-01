@@ -89,11 +89,11 @@ the same area. Tapping an item opens its temperature sensor's details.
 ## What it shows
 
 Each item shows its temperature, and its humidity when it has a humidity sensor. In rows and tiles it also shows a curve
-of the last 24 hours, with the humidity's behind the temperature's, each scaled to its own values so a room that holds
-steady doesn't look like a flat line. Pointing at the curve with a mouse shows the time there with the temperature and
-humidity, a line down the curve and a dot on each line. A tap opens the sensor, as the rest of the item does. Under the
-name come the day's lowest and highest temperature and the thermostat's
-mode and target, its icon a flame while it heats and a snowflake while it cools.
+of the last 24 hours, with the humidity's behind the temperature's, each scaled to its own values. A curve spans at least
+5 °C (9 °F) or 25 % from bottom to top, so a change of a few tenths stays small on it. Pointing at the curve with a
+mouse shows the time there with the temperature and humidity, a line down the curve and a dot on each line. A tap opens
+the sensor, as the rest of the item does. Under the name come the last 24 hours' lowest and highest temperature and the
+thermostat's mode and target, its icon a flame while it heats and a snowflake while it cools.
 
 The trend arrow compares the temperature now with an hour ago. It points up in orange when the temperature has risen by
 more than `trend_threshold`, down in blue when it has fallen by more, and straight ahead when it has held.

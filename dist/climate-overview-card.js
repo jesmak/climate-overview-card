@@ -719,7 +719,7 @@ var DEFAULT_HUMIDITY = { humidity_min: 30, humidity_max: 60 };
 var DEFAULT_BATTERY_THRESHOLD = 20;
 var HISTORY_HOURS = 24;
 var REFETCH_MS = 5 * 6e4;
-var MIN_SPAN = { temperature: 2, humidity: 10 };
+var MIN_SPAN = { celsius: 5, fahrenheit: 9, humidity: 25 };
 
 // src/fade.ts
 var SCROLL_INDICATORS = ["both", "fade", "scrollbar"];
@@ -1002,6 +1002,9 @@ function numberOf(state) {
 }
 function isFahrenheit(unit) {
   return unit === "\xB0F";
+}
+function temperatureSpan(unit) {
+  return isFahrenheit(unit) ? MIN_SPAN.fahrenheit : MIN_SPAN.celsius;
 }
 function cardDefaults(config, unit) {
   const base = isFahrenheit(unit) ? FAHRENHEIT : CELSIUS;
@@ -2166,7 +2169,14 @@ var ClimateOverviewCard = class extends i4 {
   /** The last 24 hours' temperature, and the humidity's behind it, each scaled to its own values. */
   curve(item, now, box) {
     const line = (list) => list.map(([x2, y3]) => `${x2.toFixed(2)},${y3.toFixed(2)}`).join(" ");
-    const temperature = points(this.series.get(item.entity) ?? [], now, item.temperature, MIN_SPAN.temperature, box.width, box.height);
+    const temperature = points(
+      this.series.get(item.entity) ?? [],
+      now,
+      item.temperature,
+      temperatureSpan(item.unit),
+      box.width,
+      box.height
+    );
     const humidity = this.config.humidity_graph !== false && item.config.humidity ? points(this.series.get(item.config.humidity) ?? [], now, item.humidity, MIN_SPAN.humidity, box.width, box.height) : [];
     return b2`<svg
             class="curve"
@@ -2219,7 +2229,7 @@ var ClimateOverviewCard = class extends i4 {
     };
     const since = now - HISTORY_HOURS * HOUR_MS2;
     const at = since + Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * (now - since);
-    const temperature = readingAt(this.series.get(item.entity) ?? [], now, item.temperature, MIN_SPAN.temperature, at, height);
+    const temperature = readingAt(this.series.get(item.entity) ?? [], now, item.temperature, temperatureSpan(item.unit), at, height);
     if (!temperature) return this.hideTip();
     const humidityId = this.config.humidity_graph !== false ? item.config.humidity : void 0;
     const humidity = humidityId ? readingAt(this.series.get(humidityId) ?? [], now, item.humidity, MIN_SPAN.humidity, at, height) : void 0;
