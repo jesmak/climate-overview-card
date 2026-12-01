@@ -1,0 +1,6 @@
+{
+    "name": "Climate overview card",
+    "render_readme": true,
+    "filename": "climate-overview-card.js",
+    "homeassistant": "2026.9.3"
+}
