@@ -6,12 +6,14 @@ import {
     batteryOf,
     bounds,
     curveBounds,
+    batteryLow,
     sensorsByUnit,
     extremes,
     groupsOf,
     itemsFromAreas,
     itemsOf,
     points,
+    rangeNow,
     rangeOf,
     readingAt,
     seriesFromHistory,
@@ -221,7 +223,7 @@ describe("curve", () => {
 });
 
 describe("items", () => {
-    it("are named by their area, or by their device where two share one", () => {
+    it("are named by their area, and not where two share one", () => {
         const hass = home();
         const items = itemsOf(
             hass,
@@ -233,7 +235,8 @@ describe("items", () => {
                 ],
             }),
         );
-        expect(items.map((item) => item.name)).toEqual(["Kitchen", "Hall"]);
+        expect(items.map((item) => item.name)).toEqual(["Kitchen", "Hall", "sensor.missing"]);
+        expect(items.map((item) => item.missing)).toEqual([false, false, true]);
         const shared = itemsOf(
             hass,
             config({ items: [{ temperature: "sensor.kitchen_temperature" }, { temperature: "sensor.kitchen_plug_temperature" }] }),
@@ -247,6 +250,33 @@ describe("items", () => {
             }),
         );
         expect(named.map((item) => item.name)).toEqual(["Kitchen", "Plug"]);
+    });
+
+    it("are named by their device where two share an area", () => {
+        const hass = home();
+        hass.formatEntityName = (state, parts) =>
+            parts[0]?.type === "device" ? hass.devices![hass.entities![state.entity_id]!.device_id!]!.name! : "";
+        const items = itemsOf(
+            hass,
+            config({ items: [{ temperature: "sensor.kitchen_temperature" }, { temperature: "sensor.kitchen_plug_temperature" }] }),
+        );
+        expect(items.map((item) => item.name)).toEqual(["Kitchen sensor", "Coffee plug"]);
+    });
+
+    it("aren't marked by the humidity left behind by a temperature sensor that is gone, nor is its history asked for", () => {
+        const items = itemsOf(
+            home(),
+            config({ humidity_max: 40, items: [{ temperature: "sensor.missing", humidity: "sensor.kitchen_humidity" }] }),
+        );
+        expect(items[0]).toMatchObject({ missing: true, humidity: null, status: {} });
+        expect(sensorsByUnit(items).size).toBe(0);
+    });
+
+    it("have a low battery under the threshold, not at it", () => {
+        const items = [{ temperature: "sensor.kitchen_temperature" }];
+        const [kitchen] = itemsOf(home(), config({ items }));
+        expect(batteryLow(config({ battery_threshold: 12 }), kitchen!)).toBe(false);
+        expect(batteryLow(config({ battery_threshold: 13 }), kitchen!)).toBe(true);
     });
 
     it("carry their readings, battery and thermostat", () => {
@@ -396,5 +426,33 @@ describe("edges", () => {
             ["°C", ["sensor.kitchen_temperature", "sensor.kitchen_humidity", "sensor.hall_temperature"]],
             ["°F", ["sensor.yard_temperature"]],
         ]);
+    });
+});
+
+describe("the readings' range", () => {
+    const range = (items: ClimateOverviewCardConfig["items"], extra: Partial<ClimateOverviewCardConfig> = {}) =>
+        rangeNow(itemsOf(home(), config({ items, ...extra })));
+    const kitchen = { temperature: "sensor.kitchen_temperature" };
+    const hall = { temperature: "sensor.hall_temperature" };
+
+    it("is of the items held to the card's range, so a yard or a cellar doesn't widen it", () => {
+        const yard = { temperature: "sensor.yard_temperature", comfort: "none" as const };
+        expect(range([kitchen, hall, yard])).toEqual({ low: 17.5, high: 21.4, unit: "°C" });
+        expect(range([kitchen, { ...hall, comfort: "own" }])).toEqual({ low: 21.4, high: 21.4, unit: "°C" });
+    });
+
+    it("is nothing for readings in different units", () => {
+        const hass = home();
+        hass.states["sensor.hall_temperature"]!.attributes.unit_of_measurement = "°F";
+        expect(rangeNow(itemsOf(hass, config({ items: [kitchen, hall] })))).toBeUndefined();
+    });
+
+    it("is of every item when none is held to a range, and nothing without a reading", () => {
+        expect(range([kitchen, { temperature: "sensor.yard_temperature" }], { comfort: false })).toEqual({
+            low: -4.2,
+            high: 21.4,
+            unit: "°C",
+        });
+        expect(range([{ temperature: "sensor.missing" }])).toBeUndefined();
     });
 });

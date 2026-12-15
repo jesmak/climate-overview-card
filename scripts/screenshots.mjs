@@ -143,7 +143,7 @@ states["climate.living_room_heat_pump"] = {
     },
 };
 
-const card = { type: "custom:climate-overview-card", title: "Home", items: [...items, cellar, yard] };
+const card = { type: "custom:climate-overview-card", title: "Home", icon: "mdi:home-thermometer-outline", items: [...items, cellar, yard] };
 const plan = {
     clock: CLOCK,
     states,
@@ -154,6 +154,7 @@ const plan = {
         { name: "rows", width: 440, card },
         { name: "tiles", width: 440, card: { ...card, layout: "tiles", items: items.slice(0, 6) } },
         { name: "compact", width: 440, card: { ...card, layout: "compact" } },
+        { name: "line", width: 440, card: { ...card, layout: "line" } },
     ],
 };
 const file = new URL("../docs/screenshots.json", import.meta.url);

@@ -1,4 +1,4 @@
-/*! climate-overview-card 1.0.0 | MIT License */
+/*! climate-overview-card 2.0.0 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -710,9 +710,66 @@ var c4 = e5(class extends i5 {
   }
 });
 
+// src/actions.ts
+var HOLD_MS = 500;
+var DOUBLE_TAP_MS = 250;
+function hasAction(action) {
+  return action !== void 0 && action.action !== "none";
+}
+function isTappable(config) {
+  return config.tap_action === void 0 || hasAction(config.tap_action) || hasAction(config.hold_action) || hasAction(config.double_tap_action);
+}
+var GestureDetector = class {
+  constructor(config, fire) {
+    this.config = config;
+    this.fire = fire;
+    this.held = false;
+  }
+  pointerDown(event) {
+    this.held = false;
+    clearTimeout(this.holdTimer);
+    if (event.button === 0 && hasAction(this.config()?.hold_action)) {
+      this.holdTimer = setTimeout(() => {
+        this.held = true;
+        this.fire("hold");
+      }, HOLD_MS);
+    }
+  }
+  pointerUp() {
+    clearTimeout(this.holdTimer);
+  }
+  click() {
+    if (this.held) {
+      this.held = false;
+      return;
+    }
+    if (!hasAction(this.config()?.double_tap_action)) {
+      this.fire("tap");
+      return;
+    }
+    if (this.tapTimer !== void 0) {
+      clearTimeout(this.tapTimer);
+      this.tapTimer = void 0;
+      this.fire("double_tap");
+      return;
+    }
+    this.tapTimer = setTimeout(() => {
+      this.tapTimer = void 0;
+      this.fire("tap");
+    }, DOUBLE_TAP_MS);
+  }
+  dispose() {
+    clearTimeout(this.holdTimer);
+    clearTimeout(this.tapTimer);
+    this.tapTimer = void 0;
+  }
+};
+
 // src/const.ts
-var CARD_VERSION = "1.0.0";
-var DEFAULT_SCROLL_INDICATOR = "both";
+var CARD_VERSION = "2.0.0";
+var LAYOUTS = ["rows", "tiles", "compact", "line"];
+var CHART_ROWS = [0.5, 1, 2, 3];
+var DEFAULT_CHART_ROWS = 1;
 var CELSIUS = { temperature_min: 19, temperature_max: 23, trend_threshold: 0.2 };
 var FAHRENHEIT = { temperature_min: 66, temperature_max: 73, trend_threshold: 0.4 };
 var DEFAULT_HUMIDITY = { humidity_min: 30, humidity_max: 60 };
@@ -721,263 +778,52 @@ var HISTORY_HOURS = 24;
 var REFETCH_MS = 5 * 6e4;
 var MIN_SPAN = { celsius: 5, fahrenheit: 9, humidity: 25 };
 
-// src/fade.ts
-var SCROLL_INDICATORS = ["both", "fade", "scrollbar"];
-function validScrollIndicator(config) {
-  return config.scroll_indicator === void 0 || config.scroll_indicator === null || SCROLL_INDICATORS.includes(config.scroll_indicator);
-}
-function scrollIndicator(config, fallback) {
-  return config.scroll_indicator ?? fallback;
-}
-function scrollIndicatorSchema(text) {
-  return [
-    {
-      name: "scroll_indicator",
-      selector: {
-        select: {
-          mode: "dropdown",
-          options: SCROLL_INDICATORS.map((value) => ({ value, label: text(`editor.scroll_indicator_${value}`) }))
-        }
-      }
-    }
-  ];
-}
-function scrollIndicatorData(config, fallback) {
-  return { ...config, scroll_indicator: scrollIndicator(config, fallback) };
-}
-function tidyScrollIndicator(config, fallback) {
-  const tidied = { ...config };
-  if (scrollIndicator(tidied, fallback) === fallback) {
-    delete tidied.scroll_indicator;
-  }
-  return tidied;
-}
-var fadeStyles = i`
-    .fades {
-        --fade-length: min(24px, 25%);
-        scroll-padding-block: calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px)) var(--fade-length, 24px);
-    }
-
-    .fade-top {
-        mask-image: linear-gradient(
-            to bottom,
-            #000 var(--fade-top-offset, 0px),
-            transparent var(--fade-top-offset, 0px),
-            #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px))
-        );
-    }
-
-    .fade-bottom {
-        mask-image: linear-gradient(to top, transparent, #000 var(--fade-length, 24px));
-    }
-
-    .fade-top.fade-bottom {
-        mask-image: linear-gradient(
-            to bottom,
-            #000 var(--fade-top-offset, 0px),
-            transparent var(--fade-top-offset, 0px),
-            #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px)),
-            #000 calc(100% - var(--fade-length, 24px)),
-            transparent
-        );
-    }
-
-    /* Over the card's own scrollbar style, whatever its selector. */
-    .scroll-hidden {
-        scrollbar-width: none !important;
-    }
-
-    .scroll-hidden::-webkit-scrollbar {
-        display: none;
-    }
-`;
-function markFade(part) {
-  const hidden = part.scrollHeight - part.clientHeight;
-  part.classList.toggle("fade-top", hidden > 1 && part.scrollTop > 1);
-  part.classList.toggle("fade-bottom", hidden > 1 && hidden - part.scrollTop > 1);
-}
-var onScroll = (event) => markFade(event.currentTarget);
-var ScrollFade = class {
-  constructor(host, parts, indicator) {
-    this.host = host;
-    this.parts = parts;
-    this.indicator = indicator;
-    /** Each followed part with the children whose size it watches. */
-    this.followed = /* @__PURE__ */ new Map();
-    this.resized = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver((entries) => {
-      for (const { target } of entries) {
-        const part = this.followed.has(target) ? target : target.parentElement;
-        if (part && this.followed.has(part)) {
-          markFade(part);
-        }
-      }
-    });
-    host.addController(this);
-  }
-  hostConnected() {
-    if (this.host.hasUpdated) {
-      this.follow();
-    }
-  }
-  hostUpdated() {
-    if (this.host.isConnected) {
-      this.follow();
-    }
-  }
-  hostDisconnected() {
-    for (const part of [...this.followed.keys()]) {
-      this.forget(part);
-    }
-  }
-  follow() {
-    const indicator = this.indicator();
-    const now = new Set(indicator === "scrollbar" ? [] : this.parts());
-    for (const part of [...this.followed.keys()]) {
-      if (!now.has(part)) {
-        this.forget(part);
-      }
-    }
-    for (const part of now) {
-      if (!this.followed.has(part)) {
-        part.addEventListener("scroll", onScroll, { passive: true });
-        this.resized?.observe(part);
-      }
-      part.classList.add("fades");
-      part.classList.toggle("scroll-hidden", indicator === "fade");
-      const before = this.followed.get(part) ?? [];
-      const children = [...part.children];
-      before.filter((child) => !children.includes(child)).forEach((child) => this.resized?.unobserve(child));
-      children.filter((child) => !before.includes(child)).forEach((child) => this.resized?.observe(child));
-      this.followed.set(part, children);
-      markFade(part);
-    }
-  }
-  forget(part) {
-    this.followed.get(part)?.forEach((child) => this.resized?.unobserve(child));
-    this.followed.delete(part);
-    part.removeEventListener("scroll", onScroll);
-    this.resized?.unobserve(part);
-    part.classList.remove("fades", "fade-top", "fade-bottom", "scroll-hidden");
-  }
-};
-
-// src/height.ts
-var HEIGHT_MODES = ["auto", "fixed", "max"];
-var pixels = (value) => value == null || typeof value === "number" && Number.isFinite(value) && value > 0;
-function validHeight(config) {
-  return (config.height_mode == null || HEIGHT_MODES.includes(config.height_mode)) && pixels(config.height) && pixels(config.max_height);
-}
-function heightMode(config) {
-  return config.height_mode ?? (config.height ? "fixed" : config.max_height ? "max" : "auto");
-}
-var ROW_HEIGHT = 56;
-var ROW_GAP = 8;
-function heightStyle(config, layout, minimum = 0) {
-  const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-  if (layout === "grid" && typeof rows === "number") {
-    return "height: 100%";
-  }
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return `height: ${Math.max(config.height, minimum)}px`;
-  }
-  return mode === "max" && config.max_height ? `max-height: ${Math.max(config.max_height, minimum)}px` : "";
-}
-function gridMinRows(minimum) {
-  return Math.max(1, Math.ceil((minimum + ROW_GAP) / (ROW_HEIGHT + ROW_GAP)));
-}
-function heightCardSize(config, content, minimum = 0) {
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return Math.max(1, Math.round(Math.max(config.height, minimum) / 50));
-  }
-  return mode === "max" && config.max_height ? Math.max(1, Math.min(content, Math.round(Math.max(config.max_height, minimum) / 50))) : content;
-}
-
-// src/rows.ts
-var ROW_STEPS = ["full", "half"];
-var ROW_PX = 64;
-var ROW_GAP_PX = 8;
-function validRowStep(config) {
-  return config.row_step === void 0 || config.row_step === null || ROW_STEPS.includes(config.row_step);
-}
-var step = (config) => config.row_step === "half" ? ROW_PX / 2 : ROW_PX;
-var SLACK_PX = 0.01;
-function drawnScale(card) {
-  const layout = Number.parseFloat(getComputedStyle(card).width) || 0;
-  const drawn = card.getBoundingClientRect().width;
-  return layout > 0 && drawn > 0 ? drawn / layout : 1;
-}
-function filledHeight(content, config, limit = Infinity) {
-  return Math.min(Math.max(1, Math.ceil((content - SLACK_PX + ROW_GAP_PX) / step(config))) * step(config) - ROW_GAP_PX, limit);
-}
-function spareRoom(filled, content) {
-  return Math.max(0, Math.floor(filled - content + SLACK_PX));
-}
-function fillLimit(config, layout, minimum = 0) {
-  const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-  if (layout !== "grid" || typeof rows === "number") {
-    return 0;
-  }
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return 0;
-  }
-  if (mode !== "max" || !config.max_height) {
-    return Infinity;
-  }
-  const down = Math.floor((config.max_height + ROW_GAP_PX) / step(config)) * step(config) - ROW_GAP_PX;
-  return Math.max(down, filledHeight(minimum, config));
-}
-function filledStyle(config, layout, minimum, filled) {
-  const limit = fillLimit(config, layout, minimum);
-  if (!limit) {
-    return heightStyle(config, layout, minimum);
-  }
-  return [limit < Infinity && `max-height: ${limit}px`, filled && `min-height: ${filled}px`].filter(Boolean).join("; ");
-}
-function rowStepSchema(config, text) {
-  if (heightMode(config) === "fixed" && config.height) {
-    return [];
-  }
-  return [
-    {
-      name: "row_step",
-      selector: {
-        select: { mode: "dropdown", options: ROW_STEPS.map((value) => ({ value, label: text(`editor.row_step_${value}`) })) }
-      }
-    }
-  ];
-}
-function rowStepData(config) {
-  return { ...config, row_step: config.row_step ?? "full" };
-}
-function tidyRowStep(config) {
-  const tidied = { ...config };
-  if (tidied.row_step !== "half" || heightMode(tidied) === "fixed" && tidied.height) {
-    delete tidied.row_step;
-  }
-  return tidied;
-}
-
 // src/config.ts
-var ON_BY_DEFAULT = ["trend", "min_max", "humidity_graph", "thermostat", "battery", "comfort", "summary"];
+var PARTS = ["summary", "trend", "min_max", "thermostat", "battery", "graph", "humidity_graph"];
+function partsOf(config) {
+  if (config.layout === "compact") return ["summary", "trend", "battery"];
+  return PARTS.filter((part) => part !== "humidity_graph" || config.graph !== false);
+}
 var OWN_BOUNDS = ["temperature_min", "temperature_max", "humidity_min", "humidity_max"];
 function editorDefaults(unit) {
   const base = unit === "\xB0F" ? FAHRENHEIT : CELSIUS;
-  return { ...base, ...DEFAULT_HUMIDITY, battery_threshold: DEFAULT_BATTERY_THRESHOLD, layout: "rows", columns: "auto" };
+  return {
+    ...base,
+    ...DEFAULT_HUMIDITY,
+    battery_threshold: DEFAULT_BATTERY_THRESHOLD,
+    layout: "rows",
+    columns: "auto",
+    chart_rows: DEFAULT_CHART_ROWS,
+    comfort: true
+  };
+}
+function formData(config, unit) {
+  const data = { ...editorDefaults(unit), ...config };
+  data.columns = String(data.columns);
+  data.chart_rows = String(data.chart_rows);
+  data.shown = partsOf(config).filter((part) => config[part] !== false);
+  return data;
+}
+function configFromForm(data, before, unit) {
+  const { shown, ...rest } = data;
+  const config = { ...rest, items: before.items };
+  if (Array.isArray(shown)) {
+    for (const part of partsOf(before)) config[part] = shown.includes(part);
+  }
+  config.columns = config.columns === void 0 || config.columns === "auto" ? void 0 : Number(config.columns);
+  config.chart_rows = Number(config.chart_rows ?? DEFAULT_CHART_ROWS);
+  return tidyConfig(config, unit);
 }
 var empty = (value) => value === void 0 || value === null || String(value) === "";
 function tidyConfig(value, unit) {
-  const config = tidyScrollIndicator(tidyRowStep({ ...value }), DEFAULT_SCROLL_INDICATOR);
+  const config = { ...value };
   const record = config;
   for (const [key, fallback] of Object.entries(editorDefaults(unit))) {
     if (record[key] === fallback) delete record[key];
   }
-  for (const key of ON_BY_DEFAULT) {
+  for (const key of PARTS) {
     if (config[key] === true) delete config[key];
   }
-  if (config.layout !== "tiles") delete config.columns;
   if (config.title == null) delete config.title;
   for (const key of Object.keys(record)) {
     if (key !== "title" && empty(record[key])) delete record[key];
@@ -991,6 +837,259 @@ function tidyConfig(value, unit) {
   });
   if (!config.items.length) delete config.items;
   return config;
+}
+
+// src/editor-parts.ts
+function helperOf(text, name) {
+  const key = `editor.${name}_helper`;
+  const helper = text(key);
+  return helper === key ? void 0 : helper;
+}
+function dropdown(name, values, text) {
+  return {
+    name,
+    required: true,
+    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text(`editor.${name}_${value}`) })) } }
+  };
+}
+function layoutField(layouts, text) {
+  return dropdown("layout", layouts, text);
+}
+function interactionsSection() {
+  return {
+    type: "expandable",
+    name: "interactions",
+    flatten: true,
+    schema: [
+      { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
+      { name: "hold_action", selector: { ui_action: { default_action: "none" } } },
+      { name: "double_tap_action", selector: { ui_action: { default_action: "none" } } }
+    ]
+  };
+}
+function shownField(offered, label) {
+  return {
+    name: "shown",
+    selector: { select: { multiple: true, mode: "list", options: offered.map((value) => ({ value, label: label(value) })) } }
+  };
+}
+var TYPING_MS = 350;
+function typedOnly(after, before, texts) {
+  const a3 = after ?? {};
+  const b3 = before ?? {};
+  const changed = [.../* @__PURE__ */ new Set([...Object.keys(a3), ...Object.keys(b3)])].filter((key) => JSON.stringify(a3[key]) !== JSON.stringify(b3[key]));
+  return changed.length > 0 && changed.every((key) => texts.includes(key));
+}
+var Typing = class {
+  constructor(host, send) {
+    this.send = send;
+    host.addEventListener("focusout", () => {
+      if (this.pending !== void 0) this.now();
+    });
+  }
+  /** A change made: a typed one waits, any other goes now. */
+  changed(typed) {
+    window.clearTimeout(this.pending);
+    if (typed) this.pending = window.setTimeout(() => this.now(), TYPING_MS);
+    else this.now();
+  }
+  now() {
+    window.clearTimeout(this.pending);
+    this.pending = void 0;
+    this.send();
+  }
+};
+function editorTools(index, count, texts, move, remove) {
+  return b2`<button class="editor-act" title=${texts.up} ?disabled=${index === 0} @click=${() => move(-1)}>
+            <ha-icon icon="mdi:arrow-up"></ha-icon>
+        </button>
+        <button class="editor-act" title=${texts.down} ?disabled=${index === count - 1} @click=${() => move(1)}>
+            <ha-icon icon="mdi:arrow-down"></ha-icon>
+        </button>
+        <button class="editor-act" title=${texts.remove} @click=${remove}>
+            <ha-icon icon="mdi:delete-outline"></ha-icon>
+        </button>`;
+}
+function itemRow(item, nested) {
+  return b2`<div class="editor-item ${item.open ? "open" : ""}">
+            <button class="editor-pick" aria-expanded=${item.open ? "true" : "false"} @click=${item.toggle}>
+                <span class="editor-icon"><ha-icon icon=${item.icon}></ha-icon></span>
+                <span class="editor-text"><b>${item.title}</b>${item.sub ? b2`<small>${item.sub}</small>` : A}</span>
+                ${nested ? A : b2`<ha-icon class="editor-chevron" icon="mdi:chevron-right"></ha-icon>`}
+            </button>
+            ${item.tools}
+        </div>
+        ${item.open ? b2`<div class="editor-item-form">${item.form()}</div>` : A}`;
+}
+function editorList(items, texts, add, options = {}) {
+  const nested = options.nested ?? false;
+  return b2`<div class="editor-list ${nested ? "nested" : ""}">
+        <div class="editor-heading">${texts.heading}<span>${items.length}</span></div>
+        ${items.length ? items.map((item) => itemRow(item, nested)) : b2`<div class="editor-none">${texts.none}</div>`}
+        <button class="editor-add" aria-expanded=${options.adding === void 0 ? A : String(options.adding)} @click=${add}>
+            <ha-icon icon=${options.adding ? "mdi:close" : "mdi:plus"}></ha-icon>${texts.add}
+        </button>
+        ${options.after ?? A}
+    </div>`;
+}
+var editorListStyle = /* @__PURE__ */ (() => i`
+    .editor-list {
+        margin: 16px 0;
+        --editor-panel: var(--secondary-background-color);
+    }
+    .editor-list.nested {
+        margin: 12px 0 4px;
+        --editor-panel: var(--card-background-color);
+    }
+    .editor-heading {
+        display: flex;
+        justify-content: space-between;
+        font-weight: 500;
+        margin-bottom: 6px;
+    }
+    .editor-heading span,
+    .editor-none {
+        color: var(--secondary-text-color);
+        font-weight: 400;
+    }
+    .editor-item {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        border-radius: 8px;
+    }
+    .editor-item.open {
+        background: var(--editor-panel);
+        border-radius: 8px 8px 0 0;
+    }
+    .editor-pick,
+    .editor-act,
+    .editor-add {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        cursor: pointer;
+    }
+    .editor-act:disabled {
+        cursor: default;
+        opacity: 0.35;
+    }
+    .editor-pick {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px;
+        text-align: left;
+        border-radius: 8px;
+    }
+    .editor-list.nested .editor-pick {
+        padding: 4px;
+    }
+    .editor-icon {
+        flex: none;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: var(--editor-panel);
+        color: var(--state-icon-color);
+        --mdc-icon-size: 18px;
+        line-height: 0;
+    }
+    .editor-text {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+    }
+    .editor-text b {
+        font-weight: 500;
+    }
+    .editor-text b,
+    .editor-text small {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .editor-text small {
+        color: var(--secondary-text-color);
+        font-size: 12px;
+    }
+    .editor-chevron {
+        flex: none;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+        transition: transform var(--ha-animation-duration-normal, 250ms) ease;
+    }
+    .editor-item.open .editor-chevron {
+        transform: rotate(90deg);
+    }
+    .editor-act {
+        flex: none;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+    }
+    .editor-item-form {
+        background: var(--editor-panel);
+        border-radius: 0 0 8px 8px;
+        padding: 4px 12px 12px;
+        margin-bottom: 6px;
+    }
+    .editor-list.nested .editor-item-form {
+        padding: 4px 8px;
+    }
+    .editor-add {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        color: var(--primary-color);
+        border: 1px solid color-mix(in srgb, var(--primary-color) 40%, transparent);
+        --mdc-icon-size: 18px;
+    }
+    @media (hover: hover) {
+        .editor-item:not(.open) .editor-pick:hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+        }
+        .editor-pick:hover .editor-chevron {
+            color: var(--primary-text-color);
+        }
+        .editor-act:not(:disabled):hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            color: var(--primary-text-color);
+        }
+        .editor-add:hover {
+            border-color: var(--secondary-text-color);
+        }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .editor-chevron {
+            transition: none;
+        }
+    }
+`)();
+
+// src/format.ts
+var formatters = /* @__PURE__ */ new Map();
+function numberText(language, value, digits) {
+  const key = `${language} ${digits}`;
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(language, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    formatters.set(key, formatter);
+  }
+  return formatter.format(Number(value.toFixed(digits)) || 0);
 }
 
 // src/items.ts
@@ -1064,7 +1163,7 @@ function batteryOf(hass, entity) {
 function itemsOf(hass, config) {
   const seen = /* @__PURE__ */ new Set();
   const configured = (config.items ?? []).filter((item) => {
-    if (!item?.temperature || !hass.states[item.temperature] || seen.has(item.temperature)) return false;
+    if (!item?.temperature || seen.has(item.temperature)) return false;
     seen.add(item.temperature);
     return true;
   });
@@ -1075,17 +1174,18 @@ function itemsOf(hass, config) {
   }
   return configured.map((item) => {
     const state = hass.states[item.temperature];
-    const unit = String(state.attributes.unit_of_measurement ?? "");
+    const unit = String(state?.attributes.unit_of_measurement ?? "");
     const area = areaOf(hass, item.temperature);
     const areaName = area && areaCounts.get(area) === 1 ? hass.areas?.[area]?.name : void 0;
     const temperature = numberOf(state);
-    const humidity = item.humidity ? numberOf(hass.states[item.humidity]) : null;
+    const humidity = state && item.humidity ? numberOf(hass.states[item.humidity]) : null;
     const range = rangeOf(config, item, unit);
     const battery = batteryOf(hass, item.temperature);
     return {
       config: item,
       entity: item.temperature,
-      name: item.name || areaName || deviceName(hass, state),
+      name: item.name || areaName || (state ? deviceName(hass, state) : item.temperature),
+      missing: !state,
       temperature,
       humidity,
       unit,
@@ -1101,11 +1201,20 @@ function itemsOf(hass, config) {
 function sensorsByUnit(items) {
   const groups = /* @__PURE__ */ new Map();
   for (const item of items) {
+    if (item.missing) continue;
     const group = groups.get(item.unit) ?? [];
     for (const sensor of [item.entity, item.config.humidity]) if (sensor && !group.includes(sensor)) group.push(sensor);
     groups.set(item.unit, group);
   }
   return groups;
+}
+function rangeNow(items) {
+  const reading = items.filter((item) => item.temperature !== null);
+  const own = reading.filter((item) => item.range && item.config.comfort !== "own");
+  const shown = own.length ? own : reading;
+  if (!shown.length || shown.some((item) => item.unit !== shown[0].unit)) return void 0;
+  const values = shown.map((item) => item.temperature);
+  return { low: Math.min(...values), high: Math.max(...values), unit: shown[0].unit };
 }
 function groupsOf(items) {
   const groups = [];
@@ -1236,9 +1345,7 @@ var en_default = {
     description: "Many temperature and humidity sensors at once, with their trend, last 24 hours and a comfort range",
     title: "Climate",
     invalid_configuration: "Invalid configuration",
-    invalid_height: "Invalid height. height and max_height must be positive numbers of pixels, and height_mode auto, fixed or max.",
-    invalid_row_step: "Invalid rounding. row_step must be full or half.",
-    invalid_scroll_indicator: "Invalid scroll_indicator. It must be both, fade or scrollbar.",
+    invalid_height: "Invalid height. It must be a number of pixels, at least {min}.",
     no_items: "No sensors yet. Add them in the card's settings.",
     unavailable: "Unavailable",
     summary_outside_one: "{count} outside the comfort range",
@@ -1251,13 +1358,23 @@ var en_default = {
     humid: "Humidity above the comfort range",
     trend_up: "Rising",
     trend_down: "Falling",
-    trend_flat: "Steady"
+    trend_flat: "Steady",
+    removed_options: "These options are no longer in use, {options}. Remove them.",
+    invalid_layout: "Invalid layout. It must be rows, tiles, compact or line.",
+    invalid_chart_rows: "Invalid chart_rows. It must be 0.5, 1, 2 or 3.",
+    invalid_rows: "Invalid rows. It must be a whole number of at least {min}.",
+    missing: "Sensor not found",
+    humidity: "Humidity",
+    outside: "{count} outside",
+    inside: "Comfortable",
+    over_limit: "{value}, upper limit {limit}",
+    under_limit: "{value}, lower limit {limit}"
   },
   editor: {
     title: "Title",
-    title_helper: "Leave empty to hide the title",
+    title_helper: "Left empty, the title shown is {title}. If a space is set as its content, the title is hidden. With no title, no icon and no number outside the range the whole header is hidden.",
     layout: "Layout",
-    layout_rows: "Rows",
+    layout_rows: "List",
     layout_tiles: "Tiles",
     layout_compact: "Compact",
     columns: "Columns",
@@ -1269,7 +1386,6 @@ var en_default = {
     item_up: "Move up",
     item_down: "Move down",
     item_remove: "Remove",
-    item_missing: "Sensor not found",
     item_temperature: "Temperature sensor",
     item_humidity: "Humidity sensor",
     item_name: "Name",
@@ -1290,15 +1406,9 @@ var en_default = {
     item_temperature_max_helper: "Left empty, the card's is used",
     item_humidity_min_helper: "Left empty, the card's is used",
     item_humidity_max_helper: "Left empty, the card's is used",
-    show_section: "What each sensor shows",
-    trend: "Trend arrow",
     trend_threshold: "Trend threshold",
     trend_threshold_helper: "How much the temperature must change in an hour before the arrow shows it rising or falling",
-    min_max: "Lowest and highest of the last 24 hours",
-    humidity_graph: "Humidity in the graph",
-    thermostat: "Thermostat",
-    battery: "Low battery warning",
-    battery_threshold: "Warn below",
+    battery_threshold: "Battery warning below",
     comfort_section: "Comfort range",
     comfort: "Use a comfort range",
     comfort_helper: "A sensor outside the range is highlighted",
@@ -1306,16 +1416,25 @@ var en_default = {
     temperature_max: "Highest comfortable temperature",
     humidity_min: "Lowest comfortable humidity",
     humidity_max: "Highest comfortable humidity",
-    summary: "Count in the title",
-    row_step: "Rounding in a sections view",
-    row_step_helper: "With automatic row height, the card's height is rounded up to whole rows, or to half rows to save space",
-    row_step_full: "Whole rows",
-    row_step_half: "Half rows",
-    scroll_indicator: "Scrolling",
-    scroll_indicator_helper: "Shown when the card's height is limited and its content doesn't all fit",
-    scroll_indicator_both: "Faded edge and scrollbar",
-    scroll_indicator_fade: "Faded edge",
-    scroll_indicator_scrollbar: "Scrollbar"
+    icon: "Icon",
+    layout_line: "Line",
+    chart_rows: "Height of the graph, in rows",
+    chart_rows_0_5: "Half a row, without a scale",
+    chart_rows_1: "1",
+    chart_rows_2: "2",
+    chart_rows_3: "3",
+    shown: "Details shown",
+    part_summary: "Number outside the range in the title",
+    part_trend: "Trend arrow",
+    part_min_max: "Lowest and highest of the last 24 hours",
+    part_thermostat: "Thermostat",
+    part_battery: "Low battery warning",
+    part_graph: "Graph of the last 24 hours",
+    part_humidity_graph: "Humidity in the graph",
+    interactions: "Interactions",
+    tap_action: "Tap",
+    hold_action: "Hold",
+    double_tap_action: "Double tap"
   }
 };
 
@@ -1326,9 +1445,7 @@ var fi_default = {
     description: "Monta l\xE4mp\xF6tila- ja kosteusanturia kerralla, niiden suunta, viimeiset 24 tuntia ja mukavuusalue",
     title: "Olosuhteet",
     invalid_configuration: "Virheelliset asetukset",
-    invalid_height: "Virheellinen korkeus. Korkeuksien (height ja max_height) on oltava positiivisia lukuja pikselein\xE4, ja korkeustilan (height_mode) auto, fixed tai max.",
-    invalid_row_step: "Virheellinen py\xF6ristys. Py\xF6ristyksen (row_step) on oltava full tai half.",
-    invalid_scroll_indicator: "Virheellinen scroll_indicator. Sen on oltava both, fade tai scrollbar.",
+    invalid_height: "Virheellinen height. Sen on oltava luku pikselein\xE4, v\xE4hint\xE4\xE4n {min}.",
     no_items: "Ei viel\xE4 antureita. Lis\xE4\xE4 ne kortin asetuksista.",
     unavailable: "Ei saatavilla",
     summary_outside_one: "{count} kohde mukavuusalueen ulkopuolella",
@@ -1341,15 +1458,25 @@ var fi_default = {
     humid: "Kosteus mukavuusalueen yl\xE4puolella",
     trend_up: "Nousee",
     trend_down: "Laskee",
-    trend_flat: "Tasainen"
+    trend_flat: "Tasainen",
+    removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne.",
+    invalid_layout: "Virheellinen layout. Sen on oltava rows, tiles, compact tai line.",
+    invalid_chart_rows: "Virheellinen chart_rows. Sen on oltava 0.5, 1, 2 tai 3.",
+    invalid_rows: "Virheellinen rows. Sen on oltava kokonaisluku, v\xE4hint\xE4\xE4n {min}.",
+    missing: "Anturia ei l\xF6ydy",
+    humidity: "Kosteus",
+    outside: "{count} poikkeaa",
+    inside: "Mukavuusalueella",
+    over_limit: "{value}, yl\xE4raja {limit}",
+    under_limit: "{value}, alaraja {limit}"
   },
   editor: {
     title: "Otsikko",
-    title_helper: "J\xE4t\xE4 tyhj\xE4ksi, niin otsikkoa ei n\xE4ytet\xE4",
+    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n {title}. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan. Ilman otsikkoa, kuvaketta ja poikkeavien m\xE4\xE4r\xE4\xE4 koko otsikkorivi piilotetaan.",
     layout: "Asettelu",
-    layout_rows: "Rivit",
+    layout_rows: "Lista",
     layout_tiles: "Laatat",
-    layout_compact: "Kompakti",
+    layout_compact: "Tiivis",
     columns: "Sarakkeet",
     columns_auto: "Niin monta kuin mahtuu",
     items: "Anturit",
@@ -1359,7 +1486,6 @@ var fi_default = {
     item_up: "Siirr\xE4 yl\xF6s",
     item_down: "Siirr\xE4 alas",
     item_remove: "Poista",
-    item_missing: "Anturia ei l\xF6ydy",
     item_temperature: "L\xE4mp\xF6tila-anturi",
     item_humidity: "Kosteusanturi",
     item_name: "Nimi",
@@ -1380,15 +1506,9 @@ var fi_default = {
     item_temperature_max_helper: "Tyhj\xE4n\xE4 k\xE4ytet\xE4\xE4n kortin rajaa",
     item_humidity_min_helper: "Tyhj\xE4n\xE4 k\xE4ytet\xE4\xE4n kortin rajaa",
     item_humidity_max_helper: "Tyhj\xE4n\xE4 k\xE4ytet\xE4\xE4n kortin rajaa",
-    show_section: "Mit\xE4 anturista n\xE4ytet\xE4\xE4n",
-    trend: "Trendinuoli",
     trend_threshold: "Trendin kynnys",
     trend_threshold_helper: "Kuinka paljon l\xE4mp\xF6tilan on muututtava tunnissa, jotta nuoli n\xE4ytt\xE4\xE4 sen nousevan tai laskevan",
-    min_max: "Viimeisen 24 tunnin alin ja ylin",
-    humidity_graph: "Kosteus kuvaajassa",
-    thermostat: "Termostaatti",
-    battery: "Paristovaroitus",
-    battery_threshold: "Varoitusraja",
+    battery_threshold: "Paristovaroituksen raja",
     comfort_section: "Mukavuusalue",
     comfort: "K\xE4yt\xE4 mukavuusaluetta",
     comfort_helper: "Alueen ulkopuolella oleva anturi korostetaan",
@@ -1396,16 +1516,25 @@ var fi_default = {
     temperature_max: "Ylin mukava l\xE4mp\xF6tila",
     humidity_min: "Alin mukava kosteus",
     humidity_max: "Ylin mukava kosteus",
-    summary: "M\xE4\xE4r\xE4 otsikossa",
-    row_step: "Py\xF6ristys osioihin jaetussa n\xE4kym\xE4ss\xE4",
-    row_step_helper: "Automaattisella rivikorkeudella kortin korkeus py\xF6ristet\xE4\xE4n yl\xF6sp\xE4in kokonaisiin riveihin, tai tilan s\xE4\xE4st\xE4miseksi puolikkaisiin riveihin",
-    row_step_full: "Kokonaisiin riveihin",
-    row_step_half: "Puolikkaisiin riveihin",
-    scroll_indicator: "Vieritys",
-    scroll_indicator_helper: "N\xE4kyy, kun kortin korkeus on rajattu eik\xE4 koko sis\xE4lt\xF6 mahdu siihen",
-    scroll_indicator_both: "H\xE4ivytetty reuna ja vierityspalkki",
-    scroll_indicator_fade: "H\xE4ivytetty reuna",
-    scroll_indicator_scrollbar: "Vierityspalkki"
+    icon: "Kuvake",
+    layout_line: "Rivi",
+    chart_rows: "Kuvaajan korkeus rivein\xE4",
+    chart_rows_0_5: "Puoli rivi\xE4, ilman asteikkoa",
+    chart_rows_1: "1",
+    chart_rows_2: "2",
+    chart_rows_3: "3",
+    shown: "N\xE4ytett\xE4v\xE4t tiedot",
+    part_summary: "Poikkeavien m\xE4\xE4r\xE4 otsikossa",
+    part_trend: "Trendinuoli",
+    part_min_max: "Viimeisen 24 tunnin alin ja ylin",
+    part_thermostat: "Termostaatti",
+    part_battery: "Paristovaroitus",
+    part_graph: "Viimeisen 24 tunnin kuvaaja",
+    part_humidity_graph: "Kosteus kuvaajassa",
+    interactions: "Toiminnot",
+    tap_action: "Napautus",
+    hold_action: "Pitk\xE4 painallus",
+    double_tap_action: "Kaksoisnapautus"
   }
 };
 
@@ -1446,8 +1575,16 @@ function browserLanguage() {
 // src/editor.ts
 var TEMPERATURE = { domain: "sensor", device_class: "temperature" };
 var HUMIDITY = { domain: "sensor", device_class: "humidity" };
-var TYPING_MS = 350;
+var BOUNDS = ["temperature_min", "temperature_max", "humidity_min", "humidity_max"];
+var TYPED = ["title", "trend_threshold", "battery_threshold", ...BOUNDS];
+var ITEM_TYPED = ["name", "group", ...BOUNDS];
 var bound = (name, unit) => ({ name, selector: { number: { mode: "box", step: 0.5, unit_of_measurement: unit } } });
+var bounds2 = (unit) => [
+  bound("temperature_min", unit),
+  bound("temperature_max", unit),
+  bound("humidity_min", "%"),
+  bound("humidity_max", "%")
+];
 function itemSchema(item, unit, text) {
   return [
     { name: "temperature", required: true, selector: { entity: { filter: TEMPERATURE } } },
@@ -1455,71 +1592,57 @@ function itemSchema(item, unit, text) {
     { name: "name", selector: { text: {} } },
     { name: "climate", selector: { entity: { filter: { domain: "climate" } } } },
     { name: "group", selector: { text: {} } },
-    {
-      name: "comfort",
-      selector: {
-        select: {
-          mode: "dropdown",
-          options: ["card", "own", "none"].map((value) => ({ value, label: text(`editor.item_comfort_${value}`) }))
-        }
-      }
-    },
-    ...item.comfort === "own" ? [bound("temperature_min", unit), bound("temperature_max", unit), bound("humidity_min", "%"), bound("humidity_max", "%")] : []
+    dropdown("comfort", ["card", "own", "none"], (key) => text(key.replace("editor.comfort_", "editor.item_comfort_"))),
+    ...item.comfort === "own" ? bounds2(unit) : []
   ];
 }
-function schema(config, text, unit) {
-  const toggle = (name) => ({ name, selector: { boolean: {} } });
+function topSchema(text) {
+  return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
+}
+function restSchema(config, unit, text) {
+  const parts = partsOf(config);
+  const shows = (part) => parts.includes(part) && config[part] !== false;
+  const tiles = config.layout === "tiles";
   return [
-    {
-      type: "expandable",
-      name: "show_section",
-      flatten: true,
-      schema: [
-        toggle("trend"),
-        ...config.trend !== false ? [
-          {
-            name: "trend_threshold",
-            selector: { number: { min: 0, mode: "box", step: 0.1, unit_of_measurement: `${unit}/h` } }
+    ...tiles ? [
+      {
+        name: "columns",
+        required: true,
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: ["auto", "1", "2", "3", "4", "5", "6"].map((value) => ({
+              value,
+              label: value === "auto" ? text("editor.columns_auto") : value
+            }))
           }
-        ] : [],
-        toggle("min_max"),
-        toggle("humidity_graph"),
-        toggle("thermostat"),
-        toggle("battery"),
-        ...config.battery !== false ? [{ name: "battery_threshold", selector: { number: { min: 0, max: 100, mode: "box", unit_of_measurement: "%" } } }] : []
-      ]
-    },
+        }
+      }
+    ] : [],
+    shownField(parts, (part) => text(`editor.part_${part}`)),
+    ...shows("trend") ? [{ name: "trend_threshold", selector: { number: { min: 0, mode: "box", step: 0.1, unit_of_measurement: `${unit}/h` } } }] : [],
+    ...shows("battery") ? [{ name: "battery_threshold", selector: { number: { min: 0, max: 100, mode: "box", unit_of_measurement: "%" } } }] : [],
+    ...tiles && shows("graph") ? [dropdown("chart_rows", CHART_ROWS.map(String), (key) => text(key.replace(".5", "_5")))] : [],
     {
       type: "expandable",
       name: "comfort_section",
       flatten: true,
-      schema: [
-        toggle("comfort"),
-        ...config.comfort !== false ? [
-          bound("temperature_min", unit),
-          bound("temperature_max", unit),
-          bound("humidity_min", "%"),
-          bound("humidity_max", "%"),
-          toggle("summary")
-        ] : []
-      ]
+      schema: [{ name: "comfort", selector: { boolean: {} } }, ...config.comfort !== false ? bounds2(unit) : []]
     },
-    ...rowStepSchema(config, text),
-    ...scrollIndicatorSchema(text)
+    interactionsSection()
   ];
 }
 var ClimateOverviewCardEditor = class extends i4 {
   constructor() {
     super(...arguments);
     this.config = { type: "custom:climate-overview-card" };
+    this.adding = false;
+    this.typing = new Typing(this, () => this.send());
     this.fill = () => {
       const items = this.config.items ?? [];
       this.commit({ ...this.config, items: [...items, ...itemsFromAreas(this.hass, items)] });
     };
-  }
-  disconnectedCallback() {
-    super.disconnectedCallback();
-    if (this.pending !== void 0) this.send();
+    this.text = (key) => translate(this.language(), key);
   }
   setConfig(config) {
     this.config = { ...config };
@@ -1532,118 +1655,83 @@ var ClimateOverviewCardEditor = class extends i4 {
   }
   render() {
     if (!this.hass) return A;
-    const text = (key) => this.text(key);
-    const data = {
-      ...editorDefaults(this.unit()),
-      ...Object.fromEntries(ON_BY_DEFAULT.map((key) => [key, true])),
-      ...this.config,
-      columns: String(this.config.columns ?? "auto")
-    };
-    const layoutSchema = [
-      { name: "title", selector: { text: {} } },
-      {
-        name: "layout",
-        selector: {
-          select: {
-            mode: "dropdown",
-            options: ["rows", "tiles", "compact"].map((value) => ({ value, label: text(`editor.layout_${value}`) }))
-          }
-        }
-      },
-      ...this.config.layout === "tiles" ? [
-        {
-          name: "columns",
-          selector: {
-            select: {
-              mode: "dropdown",
-              options: ["auto", "1", "2", "3", "4", "5", "6"].map((value) => ({
-                value,
-                label: value === "auto" ? text("editor.columns_auto") : value
-              }))
-            }
-          }
-        }
-      ] : []
-    ];
+    const unit = this.unit();
+    const data = formData(this.config, unit);
     const form = (entries) => b2`<ha-form
                 .hass=${this.hass}
-                .data=${scrollIndicatorData(rowStepData(data), DEFAULT_SCROLL_INDICATOR)}
+                .data=${data}
                 .schema=${entries}
                 .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
             ></ha-form>`;
-    return b2`${form(layoutSchema)} ${this.items()} ${form(schema(this.config, text, this.unit()))}`;
+    return b2`${form(topSchema(this.text))} ${this.items()} ${form(restSchema(this.config, unit, this.text))}`;
   }
   /** The items in their order, each opening its own settings under it, with buttons to move and remove it. */
   items() {
     const hass = this.hass;
     const items = this.config.items ?? [];
-    const shown = itemsOf(hass, { ...this.config, items });
-    const row = (item, index) => {
-      const found = shown.find((s5) => s5.entity === item.temperature);
-      const open = this.open === index;
-      const number = (value, digits) => new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
-      const reading = found ? [
-        found.temperature === null ? this.text("common.unavailable") : `${number(found.temperature, 1)} ${found.unit}`,
-        found.humidity === null ? "" : `${number(found.humidity, 0)} %`
-      ].filter(Boolean).join(" \xB7 ") : this.text("editor.item_missing");
-      return b2`<div class="item ${open ? "open" : ""}">
-                    <button class="pick" @click=${() => this.open = open ? void 0 : index}>
-                        <span class="text">
-                            <b>${found?.name ?? item.temperature}${item.group ? b2`<span class="chip">${item.group}</span>` : A}</b>
-                            <small>${reading}</small>
-                        </span>
-                        <ha-icon class="chev" icon=${open ? "mdi:chevron-up" : "mdi:chevron-down"}></ha-icon>
-                    </button>
-                    <button class="act" title=${this.text("editor.item_up")} ?disabled=${index === 0} @click=${() => this.move(index, -1)}>
-                        <ha-icon icon="mdi:arrow-up"></ha-icon>
-                    </button>
-                    <button
-                        class="act"
-                        title=${this.text("editor.item_down")}
-                        ?disabled=${index === items.length - 1}
-                        @click=${() => this.move(index, 1)}
-                    >
-                        <ha-icon icon="mdi:arrow-down"></ha-icon>
-                    </button>
-                    <button class="act" title=${this.text("editor.item_remove")} @click=${() => this.removeItem(index)}>
-                        <ha-icon icon="mdi:delete-outline"></ha-icon>
-                    </button>
-                </div>
-                ${open ? this.itemForm(item, index, found?.name) : A}`;
-    };
-    return b2`<div class="items">
-            <div class="heading">${this.text("editor.items")}<span>${items.length}</span></div>
-            ${items.length ? items.map(row) : b2`<div class="none">${this.text("editor.items_none")}</div>`}
-            <ha-form
-                class="add"
-                .hass=${hass}
-                .data=${{}}
-                .schema=${[{ name: "add", selector: { entity: { filter: TEMPERATURE } } }]}
-                .computeLabel=${() => this.text("editor.item_add")}
-                @value-changed=${(event) => this.add(event.detail.value.add)}
-            ></ha-form>
-            <button class="fill" @click=${this.fill}><ha-icon icon="mdi:home-search-outline"></ha-icon>${this.text("editor.fill")}</button>
-        </div>`;
+    const shown = itemsOf(hass, this.config);
+    const tools = { up: this.text("editor.item_up"), down: this.text("editor.item_down"), remove: this.text("editor.item_remove") };
+    return editorList(
+      items.map((item, index) => {
+        const found = shown.find((s5) => s5.entity === item.temperature);
+        return {
+          icon: "mdi:thermometer",
+          title: found?.name ?? item.temperature,
+          sub: [this.reading(found), item.group].filter(Boolean).join(" \xB7 "),
+          open: this.open === index,
+          toggle: () => this.open = this.open === index ? void 0 : index,
+          tools: editorTools(
+            index,
+            items.length,
+            tools,
+            (by) => this.move(index, by),
+            () => this.removeItem(index)
+          ),
+          form: () => this.itemForm(item, index, found?.name)
+        };
+      }),
+      { heading: this.text("editor.items"), none: this.text("editor.items_none"), add: this.text("editor.item_add") },
+      () => this.adding = !this.adding,
+      {
+        adding: this.adding,
+        after: b2`${this.adding ? b2`<ha-form
+                                  .hass=${hass}
+                                  .data=${{}}
+                                  .schema=${[{ name: "add", selector: { entity: { filter: TEMPERATURE } } }]}
+                                  .computeLabel=${() => this.text("editor.item_temperature")}
+                                  @value-changed=${(event) => this.add(event.detail.value.add)}
+                              ></ha-form>` : A}<button class="editor-add" @click=${this.fill}>
+                        <ha-icon icon="mdi:home-search-outline"></ha-icon>${this.text("editor.fill")}
+                    </button>`
+      }
+    );
+  }
+  reading(item) {
+    if (!item || item.missing) return this.text("common.missing");
+    const number = (value, digits) => numberText(this.language(), value, digits);
+    return [
+      item.temperature === null ? this.text("common.unavailable") : `${number(item.temperature, 1)} ${item.unit}`,
+      item.humidity === null ? "" : `${number(item.humidity, 0)} %`
+    ].filter(Boolean).join(" \xB7 ");
   }
   itemForm(item, index, shown) {
-    const entries = itemSchema(item, this.unit(), (key) => this.text(key));
-    return b2`<div class="item-form">
-            <ha-form
-                .hass=${this.hass}
-                .data=${{ comfort: "card", ...item }}
-                .schema=${entries}
-                .computeLabel=${(entry) => this.text(`editor.item_${entry.name}`)}
-                .computeHelper=${(entry) => entry.name === "name" && !item.name && shown ? this.format("editor.item_name_default", { name: shown }) : this.helper(`item_${entry.name}`)}
-                @value-changed=${(event) => this.setItem(index, event.detail.value)}
-            ></ha-form>
-        </div>`;
+    return b2`<ha-form
+            .hass=${this.hass}
+            .data=${{ comfort: "card", ...item }}
+            .schema=${itemSchema(item, this.unit(), this.text)}
+            .computeLabel=${(entry) => this.text(`editor.item_${entry.name}`)}
+            .computeHelper=${(entry) => entry.name === "name" && !item.name && shown ? this.text("editor.item_name_default").replace("{name}", shown) : this.helper(`item_${entry.name}`)}
+            @value-changed=${(event) => this.setItem(event, index)}
+        ></ha-form>`;
   }
-  setItem(index, item) {
+  setItem(event, index) {
+    event.stopPropagation();
     const items = [...this.config.items ?? []];
-    items[index] = item;
-    this.commit({ ...this.config, items }, true);
+    const before = items[index];
+    items[index] = event.detail.value;
+    this.commit({ ...this.config, items }, typedOnly(event.detail.value, { comfort: "card", ...before }, ITEM_TYPED));
   }
   move(index, by) {
     const items = [...this.config.items ?? []];
@@ -1661,155 +1749,33 @@ var ClimateOverviewCardEditor = class extends i4 {
   }
   add(entity) {
     if (!entity) return;
+    this.adding = false;
     const items = this.config.items ?? [];
     if (items.some((item) => item.temperature === entity)) return;
     this.commit({ ...this.config, items: [...items, { temperature: entity }] });
   }
   valueChanged(event) {
-    const value = { ...event.detail.value, items: this.config.items };
-    const columns = value.columns;
-    value.columns = columns === void 0 || columns === "auto" ? void 0 : Number(columns);
-    this.commit(value, true);
+    event.stopPropagation();
+    const unit = this.unit();
+    const typed = typedOnly(event.detail.value, formData(this.config, unit), TYPED);
+    this.commit(configFromForm(event.detail.value, this.config, unit), typed);
   }
-  /** Tidies a configuration and hands it to Home Assistant. */
+  /** Tidies a configuration and hands it to Home Assistant, a typed change once typing pauses. */
   commit(value, typed = false) {
-    const config = tidyConfig(value, this.unit());
-    this.config = config;
-    window.clearTimeout(this.pending);
-    if (typed) this.pending = window.setTimeout(() => this.send(), TYPING_MS);
-    else this.send();
+    this.config = tidyConfig(value, this.unit());
+    this.typing.changed(typed);
   }
   send() {
-    window.clearTimeout(this.pending);
-    this.pending = void 0;
     this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this.config }, bubbles: true, composed: true }));
   }
-  format(key, values) {
-    return Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, value), this.text(key));
-  }
-  text(key) {
-    return translate(this.language(), key);
-  }
   helper(name) {
-    const key = `editor.${name}_helper`;
-    const helper = translate(this.language(), key);
-    return helper === key ? void 0 : helper;
+    return helperOf(this.text, name)?.replace("{title}", this.text("common.title"));
   }
   language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
   }
 };
-ClimateOverviewCardEditor.styles = i`
-        .items {
-            margin: 16px 0;
-        }
-        .heading {
-            display: flex;
-            justify-content: space-between;
-            font-weight: 500;
-            margin-bottom: 6px;
-        }
-        .heading span,
-        .none {
-            color: var(--secondary-text-color);
-            font-weight: 400;
-        }
-        .item {
-            display: flex;
-            align-items: center;
-            border-radius: 8px;
-        }
-        .item.open {
-            background: var(--secondary-background-color);
-            border-radius: 8px 8px 0 0;
-        }
-        button {
-            font: inherit;
-            color: inherit;
-            background: none;
-            border: 0;
-            cursor: pointer;
-        }
-        .pick {
-            flex: 1;
-            min-width: 0;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 6px;
-            text-align: left;
-            border-radius: 8px;
-        }
-        .item:not(.open) .pick:hover {
-            background: var(--secondary-background-color);
-        }
-        .text {
-            flex: 1;
-            min-width: 0;
-            display: flex;
-            flex-direction: column;
-        }
-        .text b {
-            font-weight: 500;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .text small {
-            color: var(--secondary-text-color);
-            font-size: 12px;
-        }
-        .chip {
-            margin-left: 6px;
-            padding: 1px 7px;
-            border-radius: 999px;
-            font-size: 11px;
-            font-weight: 400;
-            background: color-mix(in srgb, var(--primary-color) 20%, transparent);
-            color: var(--primary-color);
-        }
-        .chev,
-        .act {
-            color: var(--secondary-text-color);
-        }
-        .act {
-            flex: none;
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            display: grid;
-            place-items: center;
-        }
-        .act:hover:not(:disabled) {
-            background: var(--secondary-background-color);
-            color: var(--primary-text-color);
-        }
-        .act:disabled {
-            opacity: 0.35;
-            cursor: default;
-        }
-        .item-form {
-            background: var(--secondary-background-color);
-            border-radius: 0 0 8px 8px;
-            padding: 4px 12px 12px;
-            margin-bottom: 6px;
-        }
-        .add {
-            display: block;
-            margin-top: 8px;
-        }
-        .fill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            margin-top: 8px;
-            padding: 6px 12px;
-            border-radius: 999px;
-            color: var(--primary-color);
-            border: 1px solid color-mix(in srgb, var(--primary-color) 40%, transparent);
-            --mdc-icon-size: 18px;
-        }
-    `;
+ClimateOverviewCardEditor.styles = editorListStyle;
 __decorateClass([
   n4({ attribute: false })
 ], ClimateOverviewCardEditor.prototype, "hass", 2);
@@ -1819,9 +1785,1385 @@ __decorateClass([
 __decorateClass([
   r5()
 ], ClimateOverviewCardEditor.prototype, "open", 2);
+__decorateClass([
+  r5()
+], ClimateOverviewCardEditor.prototype, "adding", 2);
 ClimateOverviewCardEditor = __decorateClass([
   t3("climate-overview-card-editor")
 ], ClimateOverviewCardEditor);
+
+// src/fade.ts
+var fadeStyles = i`
+    .fades {
+        --fade-length: min(24px, 25%);
+        scroll-padding-block: calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px)) var(--fade-length, 24px);
+    }
+
+    .fade-top {
+        mask-image:
+            linear-gradient(
+                to bottom,
+                #000 var(--fade-top-offset, 0px),
+                transparent var(--fade-top-offset, 0px),
+                #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px))
+            ),
+            linear-gradient(#000, #000);
+    }
+
+    .fade-bottom {
+        mask-image: linear-gradient(to top, transparent, #000 var(--fade-length, 24px)), linear-gradient(#000, #000);
+    }
+
+    .fade-top.fade-bottom {
+        mask-image:
+            linear-gradient(
+                to bottom,
+                #000 var(--fade-top-offset, 0px),
+                transparent var(--fade-top-offset, 0px),
+                #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px)),
+                #000 calc(100% - var(--fade-length, 24px)),
+                transparent
+            ),
+            linear-gradient(#000, #000);
+    }
+
+    /*
+     * The fade stops short of the part's own scrollbar, which a second layer keeps whole. --look-bar is what the bar
+     * takes, from look.ts, and nothing in a card without it.
+     */
+    .fade-top,
+    .fade-bottom {
+        mask-size:
+            calc(100% - var(--look-bar, 0px)) 100%,
+            var(--look-bar, 0px) 100%;
+        mask-position:
+            0 0,
+            100% 0;
+        mask-repeat: no-repeat;
+    }
+
+    /* Over the card's own scrollbar style, whatever its selector. */
+    .scroll-hidden {
+        scrollbar-width: none !important;
+    }
+
+    .scroll-hidden::-webkit-scrollbar {
+        display: none;
+    }
+`;
+function markFade(part) {
+  const hidden = part.scrollHeight - part.clientHeight;
+  part.classList.toggle("fade-top", hidden > 1 && part.scrollTop > 1);
+  part.classList.toggle("fade-bottom", hidden > 1 && hidden - part.scrollTop > 1);
+}
+var onScroll = (event) => markFade(event.currentTarget);
+var ScrollFade = class {
+  constructor(host, parts, indicator) {
+    this.host = host;
+    this.parts = parts;
+    this.indicator = indicator;
+    /** Each followed part with the children whose size it watches. */
+    this.followed = /* @__PURE__ */ new Map();
+    this.resized = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const part = this.followed.has(target) ? target : target.parentElement;
+        if (part && this.followed.has(part)) {
+          markFade(part);
+        }
+      }
+    });
+    host.addController(this);
+  }
+  hostConnected() {
+    if (this.host.hasUpdated) {
+      this.follow();
+    }
+  }
+  hostUpdated() {
+    if (this.host.isConnected) {
+      this.follow();
+    }
+  }
+  hostDisconnected() {
+    for (const part of [...this.followed.keys()]) {
+      this.forget(part);
+    }
+  }
+  follow() {
+    const indicator = this.indicator();
+    const now = new Set(indicator === "scrollbar" ? [] : this.parts());
+    for (const part of [...this.followed.keys()]) {
+      if (!now.has(part)) {
+        this.forget(part);
+      }
+    }
+    for (const part of now) {
+      if (!this.followed.has(part)) {
+        part.addEventListener("scroll", onScroll, { passive: true });
+        this.resized?.observe(part);
+      }
+      part.classList.add("fades");
+      part.classList.toggle("scroll-hidden", indicator === "fade");
+      const before = this.followed.get(part) ?? [];
+      const children = [...part.children];
+      before.filter((child) => !children.includes(child)).forEach((child) => this.resized?.unobserve(child));
+      children.filter((child) => !before.includes(child)).forEach((child) => this.resized?.observe(child));
+      this.followed.set(part, children);
+      markFade(part);
+    }
+  }
+  forget(part) {
+    this.followed.get(part)?.forEach((child) => this.resized?.unobserve(child));
+    this.followed.delete(part);
+    part.removeEventListener("scroll", onScroll);
+    this.resized?.unobserve(part);
+    part.classList.remove("fades", "fade-top", "fade-bottom", "scroll-hidden");
+  }
+};
+
+// src/list-size.ts
+var ROW_PX = 56;
+var ROW_GAP_PX = 8;
+var REMOVED_OPTIONS = ["height_mode", "max_height", "row_step", "scroll_indicator"];
+function removedOptions(config) {
+  return REMOVED_OPTIONS.filter((name) => name in config);
+}
+function rowsHeight(rows) {
+  return rows * (ROW_PX + ROW_GAP_PX) - ROW_GAP_PX;
+}
+function rowsOf(height) {
+  return Math.max(1, Math.ceil((height + ROW_GAP_PX) / (ROW_PX + ROW_GAP_PX)));
+}
+function validRows(config, minRows2) {
+  const rows = config.rows;
+  return rows === void 0 || rows === null || Number.isInteger(rows) && rows >= minRows2;
+}
+function validHeight(config, minRows2) {
+  const height = config.height;
+  return height === void 0 || height === null || typeof height === "number" && height >= rowsHeight(minRows2);
+}
+function layoutRows(config) {
+  return config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
+}
+function wholeRows(height) {
+  return rowsHeight(rowsOf(height));
+}
+function ownHeight(config) {
+  if (typeof config.rows === "number") {
+    return rowsHeight(config.rows);
+  }
+  return typeof config.height === "number" ? config.height : void 0;
+}
+function gridRows(config) {
+  const height = ownHeight(config);
+  return height === void 0 ? void 0 : rowsOf(height);
+}
+function heightStyle(config, layout) {
+  if (layout === "grid" && typeof layoutRows(config) === "number") {
+    return "height: 100%";
+  }
+  const height = ownHeight(config);
+  return height === void 0 ? "" : `height: ${height}px`;
+}
+
+// src/look.ts
+var lookHeader = /* @__PURE__ */ (() => i`
+    .look-header {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        min-width: 0;
+    }
+
+    .look-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 20px;
+        line-height: 24px;
+        font-weight: 400;
+        color: var(--primary-text-color);
+    }
+
+    /* Flex boxes without a line height: an inline icon's line box sits it below the disc's centre. */
+    .look-disc {
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--look-state, var(--secondary-text-color)) 16%, transparent);
+        color: var(--look-state, var(--state-icon-color, var(--secondary-text-color)));
+        --mdc-icon-size: 20px;
+    }
+
+    .look-disc ha-icon {
+        display: flex;
+    }
+
+    /* The title's 24 px line ends 4 px above the row's end, so this line starts 2 px under it. */
+    .look-sub {
+        flex: none;
+        min-width: 0;
+        margin-top: -2px;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--secondary-text-color);
+    }
+
+    /* Indented to the title: the disc and the gap. */
+    .look-header:has(.look-disc) + .look-sub {
+        padding-inline-start: 40px;
+    }
+`)();
+var lookScroll = /* @__PURE__ */ (() => i`
+    .look-scroll {
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+        scrollbar-color: auto;
+        --look-before-bar: max(6px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+        margin-inline-end: calc(-1 * (var(--look-before-bar) + var(--look-bar, 0px)));
+        padding-inline-end: var(--look-before-bar);
+    }
+
+    .look-scroll::-webkit-scrollbar {
+        width: 4px;
+    }
+
+    .look-scroll::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--secondary-text-color) 45%, transparent);
+    }
+
+    .look-scroll::-webkit-scrollbar-thumb:hover {
+        background: var(--secondary-text-color);
+    }
+
+    /* While a fold slides, set by the card on an ancestor, the thumb would change size on every frame. */
+    .look-sliding .look-scroll::-webkit-scrollbar-thumb {
+        background: transparent;
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+        .look-scroll {
+            scrollbar-width: thin;
+            scrollbar-color: color-mix(in srgb, var(--secondary-text-color) 45%, transparent) transparent;
+        }
+    }
+`)();
+function markBar(host, scroller) {
+  host.style.setProperty("--look-bar", `${scroller ? scroller.offsetWidth - scroller.clientWidth : 0}px`);
+}
+var lookLine = /* @__PURE__ */ (() => i`
+    .look-line {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 10px;
+        box-sizing: border-box;
+        height: 56px;
+        padding: 12px;
+    }
+
+    /* A line inside a card of 56 px, rather than the card itself, has what the card's border leaves, or it runs past the
+       card's inside and its content sits below the middle. */
+    .look-line.look-line-inset {
+        height: calc(56px - 2 * var(--ha-card-border-width, 1px));
+    }
+
+    .look-line-main {
+        flex: 0 1 auto;
+        min-width: 0;
+        font-size: 16px;
+        line-height: 24px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Its basis is 0, so the main text has the first claim on the room. The words and the icons lie in one cell, the
+       hidden one keeping its width, so each can be measured whichever is shown. */
+    .look-line-rest {
+        flex: 1 1 0;
+        min-width: 0;
+        display: grid;
+        justify-items: end;
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--secondary-text-color);
+    }
+
+    .look-rest-long,
+    .look-rest-short {
+        grid-area: 1 / 1;
+        max-width: 100%;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .look-rest-short {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        visibility: hidden;
+    }
+
+    .look-fit-icons .look-rest-long,
+    .look-fit-none .look-rest-long {
+        visibility: hidden;
+    }
+
+    .look-fit-icons .look-rest-short {
+        visibility: visible;
+    }
+
+    .look-rest-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-rest-item ha-icon {
+        display: flex;
+    }
+
+    /* A part that is only an icon, in the words before the rest. */
+    .look-rest-icon {
+        display: inline-flex;
+        vertical-align: -3px;
+        margin-inline-end: 6px;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-rest-short .look-rest-icon {
+        margin-inline-end: 0;
+    }
+
+    /* Hidden but still laid out, out of the flow at the row's end, so measureLine() can read the room it needs. */
+    .look-line-iconic .look-line-label {
+        position: absolute;
+        inset-inline-end: 0;
+        visibility: hidden;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+`)();
+var SLACK_PX = 0.01;
+var LABEL_ROOM_PX = 24;
+function measureLine(root, drawn) {
+  const cut = (part) => !!part && part.scrollWidth > part.clientWidth + SLACK_PX;
+  const empty2 = (part) => !part || !part.textContent?.trim() && !part.childElementCount;
+  const main = root.querySelector(".look-line-main");
+  const text = root.querySelector(".look-line-label");
+  let label = true;
+  if (text && main) {
+    if (drawn.label) {
+      label = !cut(main);
+    } else {
+      const free = root.querySelector(".look-line-rest")?.clientWidth ?? 0;
+      label = !cut(main) && free >= text.offsetWidth + LABEL_ROOM_PX;
+    }
+  }
+  const long = root.querySelector(".look-rest-long");
+  const short = root.querySelector(".look-rest-short");
+  const rest = empty2(long) || !cut(long) ? "words" : !empty2(short) && !cut(short) ? "icons" : "none";
+  return { rest, label };
+}
+var lookPlot = /* @__PURE__ */ (() => i`
+    .look-plot {
+        position: relative;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: 1px solid var(--plot-border, color-mix(in srgb, var(--secondary-text-color) 22%, transparent));
+        border-radius: var(--plot-radius, 7px);
+        background: var(--plot-ground, color-mix(in srgb, var(--secondary-text-color) 6%, transparent));
+    }
+
+    .look-plate {
+        position: absolute;
+        padding: 0 3px;
+        border-radius: 3px;
+        font-size: 10.5px;
+        line-height: 15px;
+        white-space: nowrap;
+        color: var(--secondary-text-color);
+        background: color-mix(in srgb, var(--card-background-color, #fff) 85%, transparent);
+        pointer-events: none;
+    }
+
+    .look-plate.look-legend {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 5px;
+        font-size: 11px;
+        line-height: 18px;
+    }
+
+    .look-axis-in {
+        position: absolute;
+        inset: auto 3px 3px;
+        height: 15px;
+        pointer-events: none;
+    }
+
+    .look-axis-in > .look-plate {
+        bottom: 0;
+        transform: translateX(-50%);
+    }
+
+    .look-axis-in > .look-plate:first-child {
+        transform: none;
+    }
+
+    .look-axis-in > .look-plate:last-child {
+        transform: translateX(-100%);
+    }
+`)();
+var lookTip = /* @__PURE__ */ (() => i`
+    .look-tip {
+        position: absolute;
+        z-index: 2;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+
+    .look-tip[hidden] {
+        display: none;
+    }
+`)();
+var DIALOG_MIN_PX = 320;
+var DIALOG_EDGE_PX = 8;
+var lookDialog = /* @__PURE__ */ (() => i`
+    .look-dialog {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        flex-direction: column;
+        max-height: min(70vh, 480px);
+        border: 1px solid var(--ha-card-border-color, var(--divider-color, #e0e0e0));
+        border-radius: var(--ha-card-border-radius, 12px);
+        background:
+            linear-gradient(
+                var(--ha-card-background, var(--card-background-color, #fff)),
+                var(--ha-card-background, var(--card-background-color, #fff))
+            ),
+            var(--primary-background-color, #fff);
+        color: var(--primary-text-color);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+        animation: look-dialog-in var(--ha-animation-duration-normal, 250ms) ease;
+    }
+
+    .look-dialog[open] {
+        display: flex;
+    }
+
+    .look-dialog::backdrop {
+        background: rgba(0, 0, 0, 0.2);
+    }
+
+    @keyframes look-dialog-in {
+        from {
+            opacity: 0;
+            transform: scale(0.97);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .look-dialog {
+            animation: none;
+        }
+    }
+`)();
+function placeDialog(dialog, line) {
+  const box = line.getBoundingClientRect();
+  const width = Math.min(Math.max(box.width, DIALOG_MIN_PX), window.innerWidth - 2 * DIALOG_EDGE_PX);
+  dialog.style.width = `${width}px`;
+  dialog.style.left = `${Math.min(Math.max(box.left, DIALOG_EDGE_PX), window.innerWidth - width - DIALOG_EDGE_PX)}px`;
+  const height = dialog.offsetHeight;
+  const top = box.top + height <= window.innerHeight - DIALOG_EDGE_PX ? box.top : box.bottom - height;
+  dialog.style.top = `${Math.max(top, DIALOG_EDGE_PX)}px`;
+}
+
+// src/size.ts
+var CHART_PX = { 0.5: 28, 1: 56, 2: 120, 3: 184 };
+var FRAME_PX = 34;
+var HEADER_PX = 40;
+var ROW_PX2 = 46;
+var CHIP_PX = 62;
+var TILE_PX = { padding: 8, name: 16, temperature: 32, humidity: 18, detail: 15, curveGap: 7 };
+var blank = (text) => !text.trim();
+function chartRowsOf(config) {
+  return config.chart_rows ?? DEFAULT_CHART_ROWS;
+}
+function hasHeader(config) {
+  const counts = config.comfort !== false && config.summary !== false && (config.items ?? []).some((item) => item.comfort !== "none");
+  return config.title == null || !blank(config.title) || Boolean(config.icon) || counts;
+}
+function tileHeight(config) {
+  const items = config.items ?? [];
+  const named = !items.length || items.some((item) => !item.name || !blank(item.name));
+  const thermostat = config.thermostat !== false && items.some((item) => item.climate);
+  return TILE_PX.padding + (named ? TILE_PX.name : 0) + TILE_PX.temperature + (items.some((item) => item.humidity) ? TILE_PX.humidity : 0) + (Number(config.min_max !== false) + Number(thermostat)) * TILE_PX.detail + (config.graph !== false ? TILE_PX.curveGap + CHART_PX[chartRowsOf(config)] : TILE_PX.padding);
+}
+function minRows(config) {
+  const layout = config.layout ?? "rows";
+  if (layout === "line") return 1;
+  const item = layout === "rows" ? ROW_PX2 : layout === "compact" ? CHIP_PX : tileHeight(config);
+  return Math.ceil((FRAME_PX + (hasHeader(config) ? HEADER_PX : 0) + item + 8) / 64);
+}
+function gridOptions(config) {
+  const layout = config.layout ?? "rows";
+  if (layout === "line") return { columns: 12, min_columns: 6, max_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
+  const rows = gridRows(config);
+  return {
+    columns: 12,
+    min_columns: layout === "rows" ? 12 : 6,
+    max_columns: 12,
+    min_rows: minRows(config),
+    ...rows === void 0 ? {} : { rows }
+  };
+}
+var SQUEEZE_PX = { rows: 6, compact: 4, tiles: 4 };
+var SLACK_PX2 = 0.01;
+function lineShare(spare, lines, layout) {
+  if (!lines || Math.abs(spare) <= SLACK_PX2) return 0;
+  if (spare > 0) return Math.floor(spare / lines * 32) / 32;
+  const share = Math.ceil(-spare / lines * 32) / 32;
+  return share <= SQUEEZE_PX[layout] ? -share : 0;
+}
+
+// src/styles.ts
+var styles = [
+  lookHeader,
+  lookScroll,
+  lookPlot,
+  lookTip,
+  lookLine,
+  lookDialog,
+  fadeStyles,
+  i`
+        :host {
+            --co-warm: var(--error-color, #db4437);
+            --co-cold: var(--blue-color, #2196f3);
+            --co-humid: var(--warning-color, #ffa600);
+            --co-ok: var(--success-color, #43a047);
+            --co-rise: var(--deep-orange-color, #ff6f22);
+            --co-fall: var(--blue-color, #2196f3);
+            --co-temperature: var(--orange-color, #ff9800);
+            --co-humidity: var(--blue-color, #2196f3);
+            --co-item: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+            /* What each line of items grows by to fill the card's rows: a row's or a chip's padding, or a tile's curve. */
+            --co-line-share: 0px;
+        }
+
+        ha-card {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 16px;
+            box-sizing: border-box;
+            transition: none;
+        }
+
+        ha-card.narrow {
+            padding: 12px;
+            --look-pad: 12px;
+        }
+
+        button {
+            font: inherit;
+            color: inherit;
+            background: none;
+            border: 0;
+            margin: 0;
+            padding: 0;
+            cursor: pointer;
+            text-align: inherit;
+        }
+
+        small {
+            color: var(--secondary-text-color);
+            font-weight: 400;
+            margin-inline-start: 2px;
+        }
+
+        /* Flex and without a line height, or the icon's line box sets it below its text's centre. */
+        ha-icon {
+            --mdc-icon-size: 16px;
+            display: inline-flex;
+            flex: none;
+            line-height: 0;
+        }
+
+        .look-disc ha-icon {
+            --mdc-icon-size: 20px;
+        }
+
+        .pill {
+            flex: none;
+            padding: 0 8px;
+            border-radius: 999px;
+            font-size: 12px;
+            line-height: 18px;
+            white-space: nowrap;
+            color: var(--co-state);
+            background: color-mix(in srgb, var(--co-state) 15%, transparent);
+        }
+
+        .pill.off {
+            --co-state: var(--co-humid);
+        }
+
+        .pill.ok {
+            --co-state: var(--co-ok);
+        }
+
+        /* ---- The list ---- */
+
+        /* The lit area of a row reaches 4 px past its text, so a list that clips reaches as far at its start too. */
+        .list {
+            margin-inline-start: -4px;
+            padding-inline-start: 4px;
+        }
+
+        ha-card.scrolls .list {
+            flex: 1 1 auto;
+            min-height: 0;
+        }
+
+        ha-card.follows .list {
+            overflow: visible;
+        }
+
+        .groups {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .panel {
+            padding: 8px;
+            border-radius: 10px;
+            background: var(--co-item);
+        }
+
+        .group {
+            margin-bottom: 4px;
+            font-size: 14px;
+            line-height: 20px;
+            font-weight: 600;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .empty {
+            font-size: 13px;
+            line-height: 20px;
+            color: var(--secondary-text-color);
+        }
+
+        /* ---- An item ---- */
+
+        .item {
+            position: relative;
+            isolation: isolate;
+            box-sizing: border-box;
+            min-width: 0;
+        }
+
+        .item.taps {
+            cursor: pointer;
+        }
+
+        .item.warm {
+            --co-status: var(--co-warm);
+        }
+
+        .item.cold {
+            --co-status: var(--co-cold);
+        }
+
+        .item.humid {
+            --co-status: var(--co-humid);
+        }
+
+        /* An item's ground, under its texts: its tint, its hover and its focus ring. */
+        .cover {
+            position: absolute;
+            z-index: -1;
+            inset: 0;
+            border-radius: inherit;
+            cursor: inherit;
+        }
+
+        .item:is(.warm, .cold, .humid) .cover {
+            background: color-mix(in srgb, var(--co-status) 14%, transparent);
+        }
+
+        .cover:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: -2px;
+        }
+
+        .name {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            min-width: 0;
+        }
+
+        .n {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* Taller than a small name's line, so it takes no height of its own. */
+        .battery {
+            color: var(--co-warm);
+            margin-block: -2px;
+        }
+
+        .t {
+            font-weight: 500;
+            white-space: nowrap;
+        }
+
+        .t.warm {
+            color: var(--co-warm);
+        }
+
+        .t.cold {
+            color: var(--co-cold);
+        }
+
+        .arrow {
+            color: var(--secondary-text-color);
+        }
+
+        .arrow.up {
+            color: var(--co-rise);
+        }
+
+        .arrow.down {
+            color: var(--co-fall);
+        }
+
+        /* A humidity or a thermostat, a button of its own in the item, its room to tap reaching past its text. */
+        .part {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            color: var(--secondary-text-color);
+            white-space: nowrap;
+        }
+
+        .part::after {
+            content: "";
+            position: absolute;
+            inset: -4px -5px;
+        }
+
+        .part:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: 1px;
+            border-radius: 4px;
+        }
+
+        .part.off {
+            color: var(--co-humid);
+        }
+
+        .thermo {
+            gap: 2px;
+        }
+
+        .thermo ha-icon {
+            --mdc-icon-size: 13px;
+        }
+
+        .thermo .heating {
+            color: var(--co-rise);
+        }
+
+        .thermo .cooling {
+            color: var(--co-fall);
+        }
+
+        .sub {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            min-width: 0;
+            max-width: 100%;
+            white-space: nowrap;
+            font-size: 11px;
+            line-height: 15px;
+            color: var(--secondary-text-color);
+        }
+
+        /* Its texts are cut, not the line, which would clip a thermostat's room to tap and its focus ring. */
+        .sub > span {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* ---- The curves ---- */
+
+        .curve {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .curve .grid {
+            stroke: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            stroke-width: 1;
+        }
+
+        .curve polyline,
+        .curve line {
+            fill: none;
+            vector-effect: non-scaling-stroke;
+            stroke-linejoin: round;
+        }
+
+        .curve .temp {
+            stroke: var(--co-temperature);
+            stroke-width: 2;
+        }
+
+        .curve .fill {
+            fill: color-mix(in srgb, var(--co-temperature) 12%, transparent);
+            stroke: none;
+        }
+
+        .curve .hum {
+            stroke: color-mix(in srgb, var(--co-humidity) 55%, transparent);
+            stroke-width: 1.5;
+        }
+
+        .look-tip {
+            transform: translate(-50%, -100%);
+        }
+
+        .marker[hidden] {
+            display: none;
+        }
+
+        /* The hovered time's line down the curve and a dot on each of its lines. */
+        .marker {
+            position: absolute;
+            z-index: 1;
+            width: 0;
+            pointer-events: none;
+        }
+
+        .marker span {
+            position: absolute;
+            inset: 0 auto 0 -0.5px;
+            width: 1px;
+            background: color-mix(in srgb, var(--primary-text-color) 45%, transparent);
+        }
+
+        .marker b {
+            position: absolute;
+            left: -3px;
+            width: 6px;
+            height: 6px;
+            margin-top: -3px;
+            border-radius: 50%;
+            background: var(--co-temperature);
+            box-shadow: 0 0 0 2px var(--card-background-color, #fff);
+        }
+
+        .marker b.hum {
+            background: var(--co-humidity);
+        }
+
+        /* ---- Rows: the name over its details, the curve, the temperature and the humidity ----
+           One grid for every row, the groups' too, so the columns line up down the card. The names take what the longest needs
+           and the curves the rest. Past the curves' greatest width the room goes between the two. */
+
+        .groups.rows {
+            display: grid;
+            gap: 10px;
+            grid-template-columns: fit-content(100%) minmax(60px, 1fr) minmax(88px, max-content) minmax(40px, max-content);
+        }
+
+        .groups.rows.dry {
+            grid-template-columns: fit-content(100%) minmax(60px, 1fr) minmax(88px, max-content);
+        }
+
+        .groups.rows.plain {
+            grid-template-columns: minmax(0, 1fr) minmax(88px, max-content) minmax(40px, max-content);
+        }
+
+        .groups.rows.plain.dry {
+            grid-template-columns: minmax(0, 1fr) minmax(88px, max-content);
+        }
+
+        .narrow .groups.rows {
+            column-gap: 8px;
+            grid-template-columns: fit-content(100%) minmax(60px, 1fr) minmax(74px, max-content);
+        }
+
+        .narrow .groups.rows.plain {
+            grid-template-columns: minmax(0, 1fr) minmax(74px, max-content);
+        }
+
+        .groups.rows > div,
+        .items.rows,
+        .row {
+            display: grid;
+            grid-template-columns: subgrid;
+            grid-column: 1 / -1;
+            row-gap: 0;
+            min-width: 0;
+        }
+
+        .groups.rows :is(.group, .empty) {
+            grid-column: 1 / -1;
+        }
+
+        .row {
+            align-items: center;
+            min-height: calc(46px + var(--co-line-share));
+            padding-block: calc(5px + var(--co-line-share) / 2);
+        }
+
+        .row + .row::before {
+            content: "";
+            position: absolute;
+            top: 0;
+            inset-inline: 0;
+            height: 1px;
+            background: var(--divider-color);
+        }
+
+        /* Clear of the rules over and under it by 2 px and 1 px, the rule over the next row taking the last one. */
+        .row .cover {
+            inset: 2px -4px 1px;
+            width: calc(100% + 8px);
+            height: calc(100% - 3px);
+            border-radius: 8px;
+        }
+
+        .who {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+
+        /* A temperature rarely fills its column, so the curve looks as far from it as from the longest name. */
+        .row .who {
+            padding-inline-end: 14px;
+        }
+
+        .narrow .row .who {
+            padding-inline-end: 4px;
+        }
+
+        .row .n {
+            font-size: 14px;
+            line-height: 18px;
+        }
+
+        .row .look-plot {
+            display: block;
+            box-sizing: border-box;
+            justify-self: end;
+            width: 100%;
+            max-width: 180px;
+            height: 28px;
+        }
+
+        .t-cell {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 2px;
+            font-size: 17px;
+            line-height: 20px;
+        }
+
+        .no-arrow {
+            flex: none;
+            width: 16px;
+        }
+
+        .t-cell small {
+            font-size: 12px;
+        }
+
+        .h-cell {
+            text-align: end;
+        }
+
+        .row .h {
+            font-size: 13px;
+            line-height: 18px;
+        }
+
+        .stack {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+        }
+
+        .stack .h {
+            font-size: 12px;
+            line-height: 16px;
+        }
+
+        /* ---- Tiles: the name, the readings, the details and the curve along the bottom ---- */
+
+        .items.tiles {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+            gap: 8px;
+        }
+
+        .tile {
+            display: flex;
+            flex-direction: column;
+            padding: 8px 10px 0;
+            border-radius: 12px;
+            background: var(--co-item);
+            overflow: hidden;
+        }
+
+        .tile.plain {
+            padding-block: calc(8px + var(--co-line-share) / 2);
+        }
+
+        .tile .name {
+            font-size: 12px;
+            line-height: 16px;
+            color: var(--secondary-text-color);
+        }
+
+        /* The temperature over its details, each on a line of its own, so the tiles side by side show their readings alike,
+           however wide each temperature is. With room for them all, the details go on the temperature's line, at the
+           tile's right edge. */
+        .head,
+        .details {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            min-width: 0;
+        }
+
+        .inline .head {
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .inline .details {
+            flex-direction: row;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .tile .v {
+            display: flex;
+            align-items: center;
+            column-gap: 6px;
+            margin-top: 2px;
+        }
+
+        .tile .t {
+            font-size: 24px;
+            line-height: 30px;
+            letter-spacing: -0.5px;
+        }
+
+        .tile .t small {
+            font-size: 13px;
+            letter-spacing: 0;
+        }
+
+        .tile .h {
+            font-size: 13px;
+            line-height: 18px;
+        }
+
+        /* A glyph starts where its box does plus the side its drawing leaves empty, 6 of 24 units on mdi:water-percent, so
+           it is moved back by that to line up with the text. */
+        .tile .h ha-icon {
+            margin-inline-start: -4px;
+        }
+
+        .tile .thermo ha-icon {
+            margin-inline-start: -2px;
+        }
+
+        .tile .arrow {
+            --mdc-icon-size: 18px;
+        }
+
+        /* The curve runs to the tile's edges with a line over it alone, not in the cards' framed plot, whose padding would take
+           a sixth of a narrow tile's width. A tile stretched to a taller neighbour's height keeps it along its bottom. */
+        .plot {
+            position: relative;
+            box-sizing: border-box;
+            margin: auto -10px 0;
+            border-top: 1px solid color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
+            background: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+            height: calc(var(--co-chart) + 1px + var(--co-line-share));
+            --co-chart: 56px;
+        }
+
+        .plot.rows-0-5 {
+            --co-chart: 28px;
+        }
+
+        .plot.rows-2 {
+            --co-chart: 120px;
+        }
+
+        .plot.rows-3 {
+            --co-chart: 184px;
+        }
+
+        .plot .curve {
+            position: absolute;
+            inset: 0;
+        }
+
+        .head:has(+ .plot) {
+            margin-bottom: 6px;
+        }
+
+        .look-plate.left {
+            inset-inline-start: 4px;
+        }
+
+        .look-plate.right {
+            inset-inline-end: 4px;
+        }
+
+        .look-plate.top {
+            top: 3px;
+        }
+
+        .look-plate.bottom {
+            bottom: 3px;
+        }
+
+        /* ---- Compact: the name over the readings, as many to a line as fit ---- */
+
+        .items.compact {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(min(100px, 100%), 1fr));
+            gap: 6px;
+        }
+
+        .chip {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            padding: calc(5px + var(--co-line-share) / 2) 8px;
+            border-radius: 10px;
+            background: var(--co-item);
+        }
+
+        .chip .name {
+            max-width: 100%;
+            font-size: 11px;
+            line-height: 15px;
+            color: var(--secondary-text-color);
+        }
+
+        .chip .v {
+            display: flex;
+            align-items: center;
+            column-gap: 4px;
+            line-height: 22px;
+        }
+
+        .chip .t {
+            font-size: 16px;
+        }
+
+        .chip .t small,
+        .chip .h {
+            font-size: 11px;
+        }
+
+        .chip .h {
+            line-height: 15px;
+        }
+
+        .chip .arrow {
+            --mdc-icon-size: 14px;
+        }
+
+        /* ---- The line ---- */
+
+        ha-card.line {
+            display: block;
+            padding: 0;
+            overflow: visible;
+        }
+
+        .look-line {
+            border-radius: var(--ha-card-border-radius, 12px);
+            cursor: pointer;
+        }
+
+        .look-line:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: -2px;
+        }
+
+        .look-line-rest .cold,
+        .pop .cold {
+            color: var(--co-cold);
+        }
+
+        .look-line-rest .warm,
+        .pop .warm {
+            color: var(--co-warm);
+        }
+
+        .look-line-rest .humid,
+        .pop .humid {
+            color: var(--co-humid);
+        }
+
+        /* The counts are small, so what shows their popup reaches the line's whole height and a little to their sides. */
+        .look-rest-short {
+            padding: 12px 6px;
+            margin: -12px -6px;
+            max-width: none;
+        }
+
+        .pop {
+            position: absolute;
+            z-index: 3;
+            inset-inline-end: 6px;
+            top: calc(100% + 6px);
+            width: max-content;
+            max-width: min(320px, calc(100% - 12px));
+            box-sizing: border-box;
+            padding: 8px;
+            border-radius: 8px;
+            font-size: 11px;
+            line-height: 15px;
+            color: var(--primary-text-color);
+            background: var(--card-background-color, #fff);
+            border: 1px solid var(--divider-color);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+            pointer-events: none;
+        }
+
+        .pop.above {
+            top: auto;
+            bottom: calc(100% + 6px);
+        }
+
+        .pop[hidden] {
+            display: none;
+        }
+
+        .pop.pinned {
+            pointer-events: auto;
+        }
+
+        .pop-in {
+            --look-pad: 8px;
+        }
+
+        .pop-block + .pop-block {
+            margin-top: 8px;
+        }
+
+        .pop-name {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 12px;
+            line-height: 16px;
+            font-weight: 600;
+            --mdc-icon-size: 13px;
+        }
+
+        .pop-name ha-icon {
+            --mdc-icon-size: 13px;
+        }
+
+        .look-dialog {
+            padding: 0;
+            overflow: hidden;
+            /* The browser's own limit leaves it narrower than its card in a narrow window. */
+            max-width: none;
+        }
+
+        /* In the dialog the card shrinks to the dialog's height, and its list scrolls, never the dialog. It draws no frame of
+           its own, as the dialog is its card. */
+        :host([in-dialog]) {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+
+        :host([in-dialog]) ha-card {
+            flex: 0 1 auto;
+            min-height: 0;
+            --ha-card-border-width: 0;
+            --ha-card-box-shadow: none;
+            --ha-card-background: transparent;
+        }
+
+        /* ---- Hover ---- */
+
+        @media (hover: hover) {
+            .item.taps:hover:not(:has(.part:hover)) .cover {
+                background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            }
+
+            .item.taps:is(.warm, .cold, .humid):hover:not(:has(.part:hover)) .cover {
+                background: color-mix(in srgb, var(--co-status) 24%, transparent);
+            }
+
+            .part:hover {
+                color: var(--primary-text-color);
+            }
+
+            .look-line:hover:not(:has(.look-rest-long:hover, .look-rest-short:hover)) {
+                background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            }
+        }
+    `
+];
 
 // src/climate-overview-card.ts
 console.info(
@@ -1840,43 +3182,120 @@ registry.customCards.push({
   preview: true
 });
 var HOUR_MS2 = 36e5;
-var LAYOUTS = ["rows", "tiles", "compact"];
-var HEADER_PX = 34;
-var ITEM_PX = { rows: 47, tiles: 106, compact: 54 };
-var TILE_LINE_PX = 16;
-var FRAME_PX = 24;
+var NARROW_PX = 400;
 var INLINE_GAP_PX = 12;
 var INLINE_SPARE_PX = 24;
-var SCALE_MIN_PX = 64;
+var POP_GAP_PX = 6;
+var POP_EDGE_PX = 8;
+var POP_LEAST_PX = 60;
 var ROW_CURVE = { width: 100, height: 26 };
 var TILE_CURVE = { width: 100, height: 32 };
 var HUMIDITY_LIMITS = [0, 100];
-var blank = (name) => !name.trim();
+var MODE_ICONS = {
+  heat: "mdi:fire",
+  cool: "mdi:snowflake",
+  heat_cool: "mdi:sun-snowflake-variant",
+  auto: "mdi:thermostat-auto",
+  dry: "mdi:water-percent",
+  fan_only: "mdi:fan",
+  off: "mdi:power"
+};
 var px = (value) => parseFloat(value) || 0;
-var CARD_PARTS = [".hd", ".list"].map((part) => `:scope > ${part}`).join(", ");
+function drawnScale(element) {
+  const layout = px(getComputedStyle(element).width) || element.offsetWidth;
+  return layout ? element.getBoundingClientRect().width / layout || 1 : 1;
+}
 var ClimateOverviewCard = class extends i4 {
   constructor() {
     super();
     this.series = /* @__PURE__ */ new Map();
     this.statistics = /* @__PURE__ */ new Map();
+    this.narrow = false;
     this.filled = 0;
     this.share = 0;
-    this.lines = 0;
-    this.scrolls = false;
     this.inline = false;
+    this.lineFit = { rest: "words", label: true };
+    this.popAbove = false;
     this.fetchedFor = "";
     this.fetchedAt = 0;
     this.fetching = false;
-    this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
+    this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measure());
+    this.gestures = /* @__PURE__ */ new Map();
     this.items = [];
     this.watched = [];
+    this.keepFromItem = (event) => event.stopPropagation();
+    this.popClick = (event) => {
+      event.stopPropagation();
+      if (this.pop === "pinned") {
+        this.closePop();
+        return;
+      }
+      this.pop = "pinned";
+      document.addEventListener("click", this.outsideClick, true);
+      document.addEventListener("keydown", this.popKey);
+    };
+    /** Escape closes a pinned popup wherever the focus is. */
+    this.popKey = (event) => {
+      if (event.key === "Escape") this.closePop();
+    };
+    /** A click anywhere but on the popup and what pins it closes a pinned popup. */
+    this.outsideClick = (event) => {
+      const inside = event.composedPath().some((part) => part.matches?.(".pop, .look-rest-long, .look-rest-short"));
+      if (!inside || !event.composedPath().includes(this)) this.closePop();
+    };
+    this.lineKey = (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      this.openDialog();
+    };
+    /** The whole card in rows, in a dialog over the line. Escape, a tap outside it, or its line closes it. */
+    this.openDialog = () => {
+      const dialog = this.renderRoot.querySelector(".look-dialog");
+      const line = this.renderRoot.querySelector("ha-card");
+      if (!dialog || !line || dialog.open || !this.config) return;
+      this.closePop();
+      const inner = document.createElement("climate-overview-card");
+      const whole = { ...this.config };
+      for (const key of ["layout", "rows", "height", "grid_options", "layout_options"]) delete whole[key];
+      inner.toggleAttribute("in-dialog", true);
+      inner.setConfig(whole);
+      inner.hass = this.hass;
+      this.inner = inner;
+      dialog.replaceChildren(inner);
+      dialog.showModal();
+      placeDialog(dialog, line);
+      void inner.updateComplete.then(this.place);
+      window.addEventListener("resize", this.place);
+      window.addEventListener("scroll", this.place, true);
+      this.grown?.observe(inner);
+    };
+    /** Places the dialog again when the card in it grows, as its history comes. */
+    this.grown = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.place());
+    this.place = () => {
+      const dialog = this.renderRoot.querySelector(".look-dialog");
+      const line = this.renderRoot.querySelector("ha-card");
+      if (dialog?.open && line) placeDialog(dialog, line);
+    };
+    this.dialogClosed = () => {
+      this.stopFollowing();
+      this.renderRoot.querySelector(".look-dialog")?.replaceChildren();
+      this.inner = void 0;
+      this.renderRoot.querySelector(".look-line")?.focus();
+    };
+    /** A tap on the backdrop, outside the dialog's box, closes it. */
+    this.dialogClick = (event) => {
+      const dialog = event.currentTarget;
+      const box = dialog.getBoundingClientRect();
+      const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+      if (event.target === dialog && !inside) dialog.close();
+    };
     this.hideTip = () => {
-      for (const part of this.renderRoot.querySelectorAll("ha-card > .tip, ha-card > .marker")) part.hidden = true;
+      for (const part of this.renderRoot.querySelectorAll("ha-card > .look-tip, ha-card > .marker")) part.hidden = true;
     };
     new ScrollFade(
       this,
-      () => this.heightStyle() ? this.renderRoot.querySelectorAll(".list") : [],
-      () => scrollIndicator(this.config ?? {}, DEFAULT_SCROLL_INDICATOR)
+      () => this.scrolls() ? this.renderRoot.querySelectorAll(".list") : [],
+      () => "both"
     );
   }
   static getConfigElement() {
@@ -1884,52 +3303,50 @@ var ClimateOverviewCard = class extends i4 {
   }
   /** Every area's sensors, so the card shows something from the card picker. */
   static getStubConfig(hass) {
-    return { items: hass ? itemsFromAreas(hass) : [] };
+    return { icon: "mdi:home-thermometer-outline", items: hass ? itemsFromAreas(hass) : [] };
   }
   setConfig(config) {
+    const fail = (key, values = {}) => {
+      throw new Error(this.format(translate(browserLanguage(), `common.${key}`), values));
+    };
     const columns = config?.columns;
-    if (!config || config.items !== void 0 && !Array.isArray(config.items) || config.layout !== void 0 && !LAYOUTS.includes(config.layout) || columns !== void 0 && columns !== "auto" && !(Number.isInteger(columns) && columns >= 1 && columns <= 6) || (config.items ?? []).some(
+    if (!config || config.items != null && !Array.isArray(config.items) || columns != null && columns !== "auto" && !(Number.isInteger(columns) && columns >= 1 && columns <= 6) || (config.items ?? []).some(
       (item) => !item || typeof item.temperature !== "string" || !["card", "own", "none", void 0].includes(item.comfort)
     )) {
-      throw new Error(translate(browserLanguage(), "common.invalid_configuration"));
+      fail("invalid_configuration");
     }
-    if (!validHeight(config)) throw new Error(translate(browserLanguage(), "common.invalid_height"));
-    if (!validRowStep(config)) throw new Error(translate(browserLanguage(), "common.invalid_row_step"));
-    if (!validScrollIndicator(config)) throw new Error(translate(browserLanguage(), "common.invalid_scroll_indicator"));
+    const removed = removedOptions(config);
+    if (removed.length) fail("removed_options", { options: removed.join(", ") });
+    if (config.layout != null && !LAYOUTS.includes(config.layout)) fail("invalid_layout");
+    if (config.chart_rows != null && !CHART_ROWS.includes(config.chart_rows)) fail("invalid_chart_rows");
+    const least = minRows(config);
+    if (!validRows(config, least)) fail("invalid_rows", { min: least });
+    if (!validHeight(config, least)) fail("invalid_height", { min: rowsHeight(least) });
     this.config = { ...config };
   }
   getCardSize() {
-    return heightCardSize(this.config ?? {}, 1 + Math.min(this.items.length, 8), this.minimumHeight());
+    return this.isLine() ? 2 : 1 + Math.min(this.items.length, 8);
   }
   getGridOptions() {
-    return { columns: 12, min_columns: 6, rows: "auto", min_rows: gridMinRows(this.minimumHeight()) };
+    return gridOptions(this.config ?? { type: "" });
   }
   layoutOf() {
     return this.config?.layout ?? "rows";
   }
-  minimumHeight() {
-    const layout = this.layoutOf();
-    return FRAME_PX + (this.hasHeader() ? HEADER_PX : 0) + ITEM_PX[layout] + (layout === "tiles" ? this.tileLines() * TILE_LINE_PX : 0);
+  isLine() {
+    return this.layoutOf() === "line";
   }
-  /**
-   * The lines a tile can have over its readings and curve, from the configuration alone: the name unless every item's is
-   * blank, the lowest and highest, and the thermostat where an item has one.
-   */
-  tileLines() {
-    const config = this.config ?? {};
-    const items = config.items ?? [];
-    const named = !items.length || items.some((item) => item.name === void 0 || !blank(item.name));
-    const thermostat = config.thermostat !== false && items.some((item) => item.climate);
-    return Number(named) + Number(config.min_max !== false) + Number(thermostat);
+  heightStyle() {
+    return this.isLine() ? "" : heightStyle(this.config ?? {}, this.layout);
   }
-  hasHeader() {
-    const config = this.config ?? {};
-    return this.shownTitle() !== "" || config.comfort !== false && config.summary !== false;
+  /** Whether the list scrolls when it is too long: in a card held to a height, and in the line's dialog. */
+  scrolls() {
+    return this.heightStyle() !== "" || this.hasAttribute("in-dialog");
   }
-  /** The title shown: the default when none is set, and none for an empty or blank one, which takes no room. */
+  /** The title shown: the default when none is set, and none for an empty or blank one. */
   shownTitle() {
     const title = this.config?.title;
-    return title === void 0 ? this.text("common.title") : blank(title) ? "" : title;
+    return title == null ? this.text("common.title") : blank(title) ? "" : title;
   }
   connectedCallback() {
     super.connectedCallback();
@@ -1943,7 +3360,11 @@ var ClimateOverviewCard = class extends i4 {
     super.disconnectedCallback();
     window.clearInterval(this.timer);
     this.resizes?.disconnect();
-    cancelAnimationFrame(this.frame ?? 0);
+    for (const gestures of this.gestures.values()) gestures.dispose();
+    this.gestures.clear();
+    this.closePop();
+    this.renderRoot.querySelector(".look-dialog")?.close();
+    this.stopFollowing();
   }
   shouldUpdate(changed) {
     if (changed.size > 1 || !changed.has("hass")) return true;
@@ -1955,9 +3376,12 @@ var ClimateOverviewCard = class extends i4 {
   willUpdate() {
     if (!this.hass || !this.config) return;
     this.items = itemsOf(this.hass, this.config);
-    const sensors = this.items.flatMap((item) => [item.entity, item.config.humidity ?? ""]).filter(Boolean);
-    this.watched = [...sensors, ...this.items.flatMap((item) => [item.config.climate ?? "", item.batteryEntity ?? ""]).filter(Boolean)];
-    const ids = [...new Set(sensors)].join(",");
+    const sensors = this.items.filter((item) => !item.missing).flatMap((item) => [item.entity, item.config.humidity ?? ""]).filter(Boolean);
+    this.watched = [
+      ...sensors,
+      ...this.items.flatMap((item) => [item.entity, item.config.climate ?? "", item.batteryEntity ?? ""]).filter(Boolean)
+    ];
+    const ids = this.isLine() ? "" : [...new Set(sensors)].join(",");
     this.wanted = ids;
     if (ids !== this.fetchedFor && !this.fetching) void this.fetch(ids);
   }
@@ -2015,54 +3439,71 @@ var ClimateOverviewCard = class extends i4 {
     }
   }
   updated() {
+    if (!this.isConnected) return;
+    if (this.inner && this.inner.hass !== this.hass) this.inner.hass = this.hass;
     const card = this.renderRoot.querySelector("ha-card");
-    if (card) this.resizes?.observe(card);
-    this.measureSoon();
+    if (card) this.resizes?.observe(card, { box: "border-box" });
+    this.measure();
   }
-  measureSoon() {
-    cancelAnimationFrame(this.frame ?? 0);
-    this.frame = requestAnimationFrame(() => this.fillRows());
-  }
-  /**
-   * In a sections view whose rows are left automatic, the card takes the whole rows its content needs, or the half rows
-   * with `row_step: half` (each item at its own height being its least), up to the limit of a card that grows up to one.
-   * Then every line of items grows by the same amount to fill them, so the room left over never gathers into one gap. A
-   * card held to a height grows its lines the same way to fill it, and scrolls when its items need more.
-   */
-  fillRows() {
+  /** Fits the card to its width and its rows. What it finds goes into the state, and the render after it measures again. */
+  measure() {
     const card = this.renderRoot.querySelector("ha-card");
-    if (!card || !card.clientWidth) return;
+    if (!card?.offsetWidth) return;
+    const narrow = card.offsetWidth < NARROW_PX;
+    if (narrow !== this.narrow) {
+      this.narrow = narrow;
+      return;
+    }
+    if (this.isLine()) {
+      const fit = measureLine(this.renderRoot, this.lineFit);
+      if (fit.rest !== this.lineFit.rest) this.lineFit = fit;
+      this.placePop(card);
+      return;
+    }
+    markBar(this, card.querySelector(".look-scroll"));
+    this.nameCutTexts(card);
     const scale = drawnScale(card);
     const inline = this.tilesFitInline(card, scale);
     if (inline !== this.inline) {
       this.inline = inline;
       return;
     }
-    const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
-    const held = !limit && Boolean(this.heightStyle());
-    if (!limit && !held) {
+    this.fillRows(card, scale);
+  }
+  /** A text cut short has the whole of it as its tooltip. */
+  nameCutTexts(card) {
+    for (const part of card.querySelectorAll(".n, .sub > span, .group, .look-title")) {
+      const cut = part.scrollWidth > part.clientWidth;
+      if (cut) part.title = part.innerText.trim();
+      else part.removeAttribute("title");
+    }
+  }
+  /**
+   * Following its content in a sections view, the card ends on a whole row, and every line of items grows by the same
+   * amount to fill it, so the room left over never gathers into one gap. A card a few pixels over a whole row takes them
+   * from its lines instead. Held to a height, it grows its lines the same way, and scrolls when its items need more.
+   */
+  fillRows(card, scale) {
+    const list = card.querySelector(":scope > .list");
+    const held = this.heightStyle() !== "";
+    const layout = this.layoutOf();
+    if (!list || !held && this.layout !== "grid") {
       if (this.filled) this.filled = 0;
       if (this.share) this.share = 0;
-      if (this.scrolls) this.scrolls = false;
       return;
     }
-    const list = card.querySelector(":scope > .list");
-    list?.classList.remove("scrolls");
-    let content = this.contentHeight(card, scale);
-    const height = card.getBoundingClientRect().height / scale;
-    const scrolls = held && content > height + 0.5;
-    if (scrolls) {
-      list?.classList.add("scrolls");
-      content = this.contentHeight(card, scale);
-    }
+    const style = getComputedStyle(card);
+    const top = card.getBoundingClientRect().top;
+    const inside = list.firstElementChild.getBoundingClientRect();
+    const before = (list.getBoundingClientRect().top - top) / scale;
     const lines = this.lineCount(card);
-    const filled = held ? 0 : filledHeight(content, this.config ?? {}, limit);
-    const spare = spareRoom(held ? height : filled, content);
-    const share = lines ? spare / lines : 0;
+    const content = before + inside.height / scale + px(style.paddingBottom) + px(style.borderBottomWidth) - this.share * lines;
+    let filled = held ? 0 : wholeRows(content - SLACK_PX2);
+    const fewer = filled - 64;
+    if (fewer >= rowsHeight(minRows(this.config)) && lineShare(fewer - content, lines, layout) < 0) filled = fewer;
+    const share = lineShare((held ? px(style.height) : filled) - content, lines, layout);
     if (filled !== this.filled) this.filled = filled;
-    if (share !== this.share) this.share = share;
-    if (lines !== this.lines) this.lines = lines;
-    if (scrolls !== this.scrolls) this.scrolls = scrolls;
+    if (Math.abs(share - this.share) > SLACK_PX2) this.share = share;
   }
   /**
    * Whether every tile's temperature and details, laid end to end with their gaps, fit its width with room to spare.
@@ -2086,44 +3527,31 @@ var ClimateOverviewCard = class extends i4 {
       return need + INLINE_SPARE_PX <= head.clientWidth;
     });
   }
-  /** The height the card's parts need, without what the last render gave each line of items. */
-  contentHeight(card, scale) {
-    const style = getComputedStyle(card);
-    let content = px(style.borderTopWidth) + px(style.borderBottomWidth) + px(style.paddingTop) + px(style.paddingBottom);
-    const parts = [...card.querySelectorAll(CARD_PARTS)];
-    for (const part of parts) {
-      const partStyle = getComputedStyle(part);
-      const measured = part.classList.contains("list") ? part.firstElementChild : part;
-      content += px(partStyle.marginTop) + (measured?.getBoundingClientRect().height ?? 0) / scale + px(partStyle.marginBottom);
-    }
-    content += Math.max(0, parts.length - 1) * px(style.rowGap);
-    return content - this.share * this.lines;
-  }
   /** The lines of items: each row in rows, and each line of the grid in tiles and compact. */
   lineCount(card) {
     const groups = [...card.querySelectorAll(".items")];
     if (this.layoutOf() === "rows") return groups.reduce((sum, group) => sum + group.children.length, 0);
     return groups.reduce((sum, group) => sum + new Set([...group.children].map((item) => item.offsetTop)).size, 0);
   }
-  heightStyle() {
-    return heightStyle(this.config ?? {}, this.layout, this.minimumHeight());
-  }
   render() {
     if (!this.config || !this.hass) return A;
+    if (this.isLine()) return this.line();
     const layout = this.layoutOf();
-    const held = Boolean(this.heightStyle());
-    const share = this.share;
-    const style = [filledStyle(this.config, this.layout, this.minimumHeight(), this.filled), share ? `--co-line-share: ${share}px` : ""].filter(Boolean).join("; ");
-    const header = this.hasHeader();
-    const classes = [held && "held", header ? "headed" : "bare", this.inline && "inline"].filter(Boolean).join(" ");
+    const height = this.heightStyle();
+    const style = [
+      height,
+      !height && this.filled ? `min-height: ${this.filled}px` : "",
+      this.share ? `--co-line-share: ${this.share}px` : ""
+    ].filter(Boolean).join("; ");
+    const classes = [this.scrolls() ? "scrolls" : "follows", this.narrow && "narrow", this.inline && "inline"].filter(Boolean).join(" ");
     const now = Date.now();
     return b2`<ha-card class=${classes} style=${style}>
-            ${header ? this.header() : A}
-            <div class="list ${held && this.scrolls ? "scrolls" : ""}">
-                <div class="list-body">
+            ${hasHeader(this.config) ? this.header() : A}
+            <div class="list look-scroll">
+                <div class="groups ${layout === "rows" ? this.rowColumns() : ""}">
                     ${this.items.length ? groupsOf(this.items).map(
-      (group) => b2`<div class="grp">
-                                          ${group.name ? b2`<div class="group" title=${group.name}>${group.name}</div>` : A}
+      (group) => b2`<div class=${group.name ? "panel" : ""}>
+                                          ${group.name ? b2`<div class="group">${group.name}</div>` : A}
                                           <div class="items ${layout}" style=${this.columnsStyle(layout)}>
                                               ${c4(
         group.items,
@@ -2136,77 +3564,159 @@ var ClimateOverviewCard = class extends i4 {
                 </div>
             </div>
             <div class="marker" hidden></div>
-            <div class="tip" role="tooltip" hidden></div>
+            <div class="look-tip" role="tooltip" hidden></div>
         </ha-card>`;
   }
   columnsStyle(layout) {
     const columns = this.config.columns;
-    if (layout !== "tiles" || columns === void 0 || columns === "auto") return "";
+    if (layout !== "tiles" || columns == null || columns === "auto") return "";
     return `grid-template-columns: repeat(${columns}, minmax(0, 1fr))`;
   }
-  header() {
-    const config = this.config;
-    const title = this.shownTitle();
+  /** How many items are outside their range, in a few words and in full, or nothing when none is held to a range. */
+  summary() {
+    if (!this.items.some((item) => item.range)) return void 0;
     const count = this.items.filter(outside).length;
-    const summary = config.comfort !== false && config.summary !== false ? count ? this.format(
-      this.text(
-        `common.summary_outside_${new Intl.PluralRules(this.language()).select(count) === "one" ? "one" : "other"}`
-      ),
-      {
-        count
-      }
-    ) : this.text("common.summary_ok") : "";
-    return b2`<div class="hd">
-            ${title ? b2`<div class="hd-title" title=${title}>${title}</div>` : A}
-            ${summary ? b2`<div class="hd-summary ${count ? "bad" : ""}" title=${summary}>${summary}</div>` : A}
+    if (!count) return { count, short: this.text("common.inside"), full: this.text("common.summary_ok") };
+    const form = new Intl.PluralRules(this.language()).select(count) === "one" ? "one" : "other";
+    return {
+      count,
+      short: this.format(this.text("common.outside"), { count }),
+      full: this.format(this.text(`common.summary_outside_${form}`), { count })
+    };
+  }
+  header() {
+    const { icon, summary: counted } = this.config;
+    const title = this.shownTitle();
+    const summary = counted !== false ? this.summary() : void 0;
+    return b2`<div class="look-header">
+            ${icon ? b2`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : A}
+            <span class="look-title">${title}</span>
+            ${summary ? b2`<span class="pill ${summary.count ? "off" : "ok"}" title=${summary.full}>${summary.short}</span>` : A}
         </div>`;
   }
+  // ---- The items ----
   item(item, layout, now) {
     const config = this.config;
-    const status = item.status;
-    const statusClass = status.temperature ?? (status.humidity ? "humid" : "");
-    const temperature = this.temperatureHtml(item);
-    const humidity = item.config.humidity !== void 0 ? b2`<span
-                      class="h ${status.humidity ? "off" : ""}"
-                      title=${status.humidity ? this.text(`common.${status.humidity}`) : A}
-                      >${layout === "tiles" ? b2`<ha-icon icon="mdi:water-percent"></ha-icon>` : A}${item.humidity === null ? "\u2013" : `${this.number(item.humidity, 0)} %`}</span
-                  >` : A;
-    const trend = config.trend !== false ? this.trend(item, now) : A;
-    const name = b2`<span class="name"
-            ><span class="n" title=${item.name}>${item.name}</span>${batteryLow(config, item) ? this.battery(item) : A}</span
+    const status = item.status.temperature ?? (item.status.humidity ? "humid" : "");
+    const tappable = !item.missing && isTappable(config);
+    const reading = item.temperature === null ? this.text("common.unavailable") : this.temperature(item);
+    const label = `${item.name} ${item.missing ? this.text("common.missing") : reading}`;
+    const gestures = this.gesturesFor(item.entity);
+    return b2`<div
+            class="item ${this.kindOf(layout)} ${status} ${tappable ? "taps" : ""}"
+            @pointerdown=${(event) => tappable && gestures.pointerDown(event)}
+            @pointerup=${() => gestures.pointerUp()}
+            @pointercancel=${() => gestures.pointerUp()}
+            @pointerleave=${() => {
+      gestures.pointerUp();
+      this.hideTip();
+    }}
+            @pointermove=${(event) => this.tip(event, item, now, layout === "tiles" ? TILE_CURVE.height : ROW_CURVE.height)}
+            @click=${() => tappable && gestures.click()}
+        >
+            ${tappable ? b2`<button class="cover" aria-label=${label}></button>` : b2`<span class="cover"></span>`}
+            ${layout === "tiles" ? this.tile(item, now) : layout === "compact" ? this.chip(item, now) : this.row(item, now)}
+        </div>`;
+  }
+  kindOf(layout) {
+    if (layout === "tiles") return this.config.graph === false ? "tile plain" : "tile";
+    if (layout === "compact") return "chip";
+    return "row";
+  }
+  /** Which columns the rows have, without those of the curve or the humidity where there are none. */
+  rowColumns() {
+    const dry = this.narrow || !this.hasHumidity();
+    return ["rows", this.config.graph === false && "plain", dry && "dry"].filter(Boolean).join(" ");
+  }
+  hasHumidity() {
+    return this.items.some((item) => item.config.humidity);
+  }
+  name(item) {
+    const battery = batteryLow(this.config, item) ? this.battery(item) : A;
+    return b2`<span class="name"><span class="n">${item.name}</span>${battery}</span>`;
+  }
+  row(item, now) {
+    const trend = this.trend(item, now);
+    const arrow = trend === A && this.config.trend !== false ? b2`<span class="no-arrow"></span>` : trend;
+    const temperature = b2`<span class="t-cell">${this.temperatureHtml(item)}${arrow}</span>`;
+    const humidity = this.humidity(item);
+    return b2`<span class="who">${this.name(item)}${this.detail(item, now)}</span>
+            ${this.config.graph === false ? A : b2`<span class="look-plot">${this.curve(item, now, ROW_CURVE)}</span>`}
+            ${this.narrow ? b2`<span class="stack">${temperature}${humidity}</span>` : b2`${temperature}${this.hasHumidity() ? b2`<span class="h-cell">${humidity}</span>` : A}`}`;
+  }
+  /** The line under a row's name: the day's lowest and highest and the thermostat, or that the sensor is missing. */
+  detail(item, now) {
+    if (item.missing) return b2`<span class="sub"><span>${this.text("common.missing")}</span></span>`;
+    const minMax = this.minMax(item, now);
+    const thermostat = this.thermostat(item);
+    if (!minMax && thermostat === A) return A;
+    return b2`<span class="sub"
+            >${minMax ? b2`<span>${minMax}</span>` : A}${minMax && thermostat !== A ? b2`<span>·</span>` : A}${thermostat}</span
         >`;
-    const open = () => this.moreInfo(item.entity);
-    const label = `${item.name} ${item.temperature === null ? this.text("common.unavailable") : this.temperature(item)}`;
-    if (layout === "compact") {
-      return b2`<button class="item chip ${statusClass}" aria-label=${label} @click=${open}>
-                ${name}
-                <span class="v">${temperature}${trend}${humidity}</span>
-            </button>`;
-    }
-    const minMax = config.min_max !== false ? this.minMax(item, now) : "";
-    const thermostat = config.thermostat !== false ? this.thermostat(item) : void 0;
-    if (layout === "tiles") {
-      const unnamed = this.items.every((each) => blank(each.name));
-      const battery = unnamed && batteryLow(config, item) ? this.battery(item) : A;
-      const details = humidity !== A || minMax || thermostat;
-      return b2`<button class="item tile ${statusClass}" aria-label=${label} @click=${open}>
-                ${unnamed ? A : name}
-                <span class="head">
-                    <span class="v">${temperature}${trend}${battery}</span>
-                    ${details ? b2`<span class="details"
-                                  >${humidity}${minMax ? b2`<span class="sub">${minMax}</span>` : A}${thermostat ? b2`<span class="sub">${thermostat.icon}${thermostat.text}</span>` : A}</span
-                              >` : A}
-                </span>
-                ${this.tilePlot(item, now)}
-            </button>`;
-    }
-    const sub = [minMax, thermostat?.text].filter(Boolean).join(" \xB7 ");
-    return b2`<button class="item row ${statusClass}" aria-label=${label} @click=${open}>
-            <span class="who">${name}${sub ? b2`<span class="sub" title=${sub}>${sub}</span>` : A}</span>
-            ${this.curve(item, now, ROW_CURVE)}
-            <span class="t-cell">${temperature}${trend}</span>
-            ${humidity}
+  }
+  tile(item, now) {
+    const unnamed = this.items.every((each) => blank(each.name));
+    const battery = unnamed && batteryLow(this.config, item) ? this.battery(item) : A;
+    const minMax = this.minMax(item, now);
+    const thermostat = this.thermostat(item);
+    return b2`${unnamed ? A : this.name(item)}
+            <span class="head">
+                <span class="v">${this.temperatureHtml(item)}${this.trend(item, now)}${battery}</span>
+                <span class="details"
+                    >${item.missing ? b2`<span class="sub"><span>${this.text("common.missing")}</span></span>` : b2`${this.humidity(item, true)}${minMax ? b2`<span class="sub"><span>${minMax}</span></span>` : A}${thermostat === A ? A : b2`<span class="sub">${thermostat}</span>`}`}</span
+                >
+            </span>
+            ${this.config.graph === false ? A : this.tilePlot(item, now)}`;
+  }
+  chip(item, now) {
+    return b2`${this.name(item)}
+            <span class="v">${this.temperatureHtml(item)}${this.trend(item, now)}</span>
+            ${item.missing ? b2`<span class="sub"><span>${this.text("common.missing")}</span></span>` : this.humidity(item)}`;
+  }
+  /** The humidity, which opens its own sensor, as the rest of the item opens the temperature's. */
+  humidity(item, icon = false) {
+    const entity = item.config.humidity;
+    if (!entity || item.missing) return A;
+    const status = item.status.humidity;
+    const title = status ? this.text(`common.${status}`) : this.text("common.humidity");
+    const text = item.humidity === null ? "\u2013" : `${this.number(item.humidity, 0)} %`;
+    return b2`<button
+            class="part h ${status ? "off" : ""}"
+            title=${title}
+            aria-label="${item.name} ${this.text("common.humidity")} ${text}"
+            @pointerdown=${this.keepFromItem}
+            @click=${(event) => this.openPart(event, entity)}
+        >
+            ${icon ? b2`<ha-icon icon="mdi:water-percent"></ha-icon>` : A}${text}
         </button>`;
+  }
+  /** The thermostat's mode as an icon, lit while it heats or cools, and its target. It opens the thermostat. */
+  thermostat(item) {
+    const climate = item.climate;
+    if (!climate || this.config.thermostat === false) return A;
+    const mode = this.hass.formatEntityState?.(climate) ?? climate.state;
+    const attributes = climate.attributes;
+    const number = (value) => typeof value === "number" ? this.number(value, 1) : void 0;
+    const low = number(attributes.target_temp_low);
+    const high = number(attributes.target_temp_high);
+    const target = climate.state === "off" ? void 0 : number(attributes.temperature) ?? (low && high ? `${low}\u2013${high}` : void 0);
+    const action = String(attributes.hvac_action ?? "");
+    const lit = action === "heating" || action === "cooling" ? action : "";
+    const unit = this.hass.config?.unit_system?.temperature ?? item.unit;
+    const full = [mode, target ? `${target} ${unit}`.trim() : ""].filter(Boolean).join(" \xB7 ");
+    return b2`<button
+            class="part thermo"
+            title=${full}
+            aria-label="${item.name} ${full}"
+            @pointerdown=${this.keepFromItem}
+            @click=${(event) => this.openPart(event, climate.entity_id)}
+        >
+            <ha-icon class=${lit} icon=${MODE_ICONS[climate.state] ?? "mdi:thermostat"}></ha-icon>${target ? `${target}\xB0` : mode}
+        </button>`;
+  }
+  openPart(event, entityId) {
+    event.stopPropagation();
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
   battery(item) {
     return b2`<ha-icon
@@ -2215,34 +3725,31 @@ var ClimateOverviewCard = class extends i4 {
             title=${this.format(this.text("common.battery_low"), { level: Math.round(item.battery) })}
         ></ha-icon>`;
   }
-  /**
-   * A tile's curve, and once it has grown tall enough, its scale: the temperature's top and bottom on the left and the
-   * humidity's on the right.
-   */
+  /** A tile's curve, with its scale from one row of height up: the temperature's on the left and the humidity's on the right. */
   tilePlot(item, now) {
-    const scaled = TILE_CURVE.height + this.share >= SCALE_MIN_PX;
+    const scaled = chartRowsOf(this.config) >= 1;
     const temperature = scaled ? curveBounds(this.series.get(item.entity) ?? [], now, item.temperature, temperatureSpan(item.unit)) : void 0;
     const humidityId = this.config.humidity_graph !== false ? item.config.humidity : void 0;
     const humidity = scaled && humidityId ? curveBounds(this.series.get(humidityId) ?? [], now, item.humidity, MIN_SPAN.humidity, HUMIDITY_LIMITS) : void 0;
-    const label = (value, side, digits, unit) => b2`<span class="scale ${side}">${this.number(value, digits)}${unit}</span>`;
-    return b2`<span class="plot">
+    const plate = (value, side, digits, unit) => b2`<span class="look-plate ${side}">${this.number(value, digits)}${unit}</span>`;
+    return b2`<span class="plot rows-${String(chartRowsOf(this.config)).replace(".", "-")}">
             ${this.curve(item, now, TILE_CURVE)}
-            ${temperature ? [label(temperature[1], "scale-t top", 1, "\xB0"), label(temperature[0], "scale-t bottom", 1, "\xB0")] : A}
-            ${humidity ? [label(humidity[1], "scale-h top", 0, " %"), label(humidity[0], "scale-h bottom", 0, " %")] : A}
+            ${temperature ? [plate(temperature[1], "left top", 1, "\xB0"), plate(temperature[0], "left bottom", 1, "\xB0")] : A}
+            ${humidity ? [plate(humidity[1], "right top", 0, " %"), plate(humidity[0], "right bottom", 0, " %")] : A}
         </span>`;
   }
   temperature(item) {
     return `${this.number(item.temperature, 1)} ${item.unit}`.trim();
   }
   temperatureHtml(item) {
+    if (item.temperature === null) return b2`<span class="t" title=${this.text("common.unavailable")}>–</span>`;
     const status = item.status.temperature;
-    const title = status ? this.text(`common.${status}`) : item.temperature === null ? this.text("common.unavailable") : "";
-    if (item.temperature === null) return b2`<span class="t" title=${title}>–</span>`;
-    return b2`<span class="t ${status ?? ""}" title=${title || A}
+    return b2`<span class="t ${status ?? ""}" title=${status ? this.text(`common.${status}`) : A}
             >${this.number(item.temperature, 1)}<small>${item.unit}</small></span
         >`;
   }
   trend(item, now) {
+    if (this.config.trend === false) return A;
     const threshold = cardDefaults(this.config, item.unit).trendThreshold;
     const trend = trendOf(this.series.get(item.entity) ?? [], now, item.temperature, threshold);
     if (!trend) return A;
@@ -2250,26 +3757,130 @@ var ClimateOverviewCard = class extends i4 {
     return b2`<ha-icon class="arrow ${trend}" icon=${icon} title=${this.text(`common.trend_${trend}`)}></ha-icon>`;
   }
   minMax(item, now) {
+    if (this.config.min_max === false) return "";
     const range = extremes(this.series.get(item.entity) ?? [], this.statistics.get(item.entity), now, item.temperature);
     if (!range) return "";
     return `${this.number(range[0], 1)} \u2013 ${this.number(range[1], 1)} ${item.unit}`.trim();
   }
-  /** The thermostat's mode and target, its icon lit while it heats or cools. */
-  thermostat(item) {
-    const climate = item.climate;
-    if (!climate) return void 0;
-    const mode = this.hass.formatEntityState?.(climate) ?? climate.state;
-    const attributes = climate.attributes;
-    const number = (value) => typeof value === "number" ? this.number(value, 1) : void 0;
-    const low = number(attributes.target_temp_low);
-    const high = number(attributes.target_temp_high);
-    const target = number(attributes.temperature) ?? (low && high ? `${low}\u2013${high}` : void 0);
-    const action = String(attributes.hvac_action ?? "");
-    const icon = action === "heating" ? "mdi:fire" : action === "cooling" ? "mdi:snowflake" : "mdi:thermostat";
-    const unit = this.hass.config?.unit_system?.temperature ?? item.unit;
-    const text = [mode, climate.state !== "off" && target ? `${target} ${unit}`.trim() : void 0].filter(Boolean).join(" \xB7 ");
-    return { icon: b2`<ha-icon class="thermo ${action}" icon=${icon}></ha-icon>`, text };
+  // ---- The line ----
+  /**
+   * One row: the title, and the items outside their range by name and reading, as counts where the names don't fit, with a
+   * popup that says what is wrong with each. With none outside, the range the readings are in. The rest of the line opens
+   * the whole card.
+   */
+  line() {
+    const summary = this.summary();
+    const off = this.items.filter(outside);
+    const now = rangeNow(this.items);
+    const readings = now ? `${[...new Set([now.low, now.high].map((value) => this.number(value, 1)))].join(" \u2013 ")} ${now.unit}`.trim() : "";
+    const tone = summary ? `--look-state: var(${summary.count ? "--co-humid" : "--co-ok"})` : "";
+    const title = this.shownTitle() || (summary?.count ? summary.short : summary?.full) || this.text("common.title");
+    const label = [title, summary?.full, off.length ? off.map((item) => item.name).join(", ") : readings].filter(Boolean).join(", ");
+    return b2`<ha-card class="line">
+            <div
+                class="look-line look-line-inset look-fit-${this.lineFit.rest}"
+                role="button"
+                tabindex="0"
+                aria-haspopup="dialog"
+                aria-label=${label}
+                @click=${this.openDialog}
+                @keydown=${this.lineKey}
+            >
+                <span class="look-disc" style=${tone} title=${summary?.full ?? A}
+                    ><ha-icon icon=${this.config.icon || "mdi:home-thermometer-outline"}></ha-icon
+                ></span>
+                <span class="look-line-main">${title}</span>
+                <span class="look-line-rest">
+                    ${off.length ? [this.offRest("long", this.offWords(off)), this.offRest("short", this.offCounts(off))] : b2`<span class="look-rest-long">${readings}</span>`}
+                </span>
+            </div>
+            ${off.length ? this.popBox(off) : A}
+            <dialog class="look-dialog" aria-label=${title} @close=${this.dialogClosed} @click=${this.dialogClick}></dialog>
+        </ha-card>`;
   }
+  /** One wording of the items outside their range. A hover shows their popup and a click or a tap pins it. */
+  offRest(wording, content) {
+    return b2`<span
+            class="look-rest-${wording} ${this.pop === "pinned" ? "open" : ""}"
+            @pointerenter=${(event) => event.pointerType !== "touch" && !this.pop && (this.pop = "shown")}
+            @pointerleave=${() => this.pop === "shown" && (this.pop = void 0)}
+            @click=${this.popClick}
+            >${content}</span
+        >`;
+  }
+  offWords(off) {
+    return off.map((item, index) => {
+      const { temperature } = item.status;
+      const value = temperature ? `${this.number(item.temperature, 1)}\xB0` : `${this.number(item.humidity, 0)} %`;
+      return b2`${index ? " \xB7 " : ""}${item.name} <span class=${temperature ?? "humid"}>${value}</span>`;
+    });
+  }
+  offCounts(off) {
+    const kinds = [
+      { kind: "cold", icon: "mdi:snowflake", count: off.filter((item) => item.status.temperature === "cold").length },
+      { kind: "warm", icon: "mdi:fire", count: off.filter((item) => item.status.temperature === "warm").length },
+      { kind: "humid", icon: "mdi:water-percent", count: off.filter((item) => !item.status.temperature).length }
+    ];
+    return kinds.filter(({ count }) => count).map(({ kind, icon, count }) => b2`<span class="look-rest-item ${kind}"><ha-icon icon=${icon}></ha-icon>${count}</span>`);
+  }
+  /** The popup: a block for each item outside its range, with each reading that is out and the limit it has passed. */
+  popBox(off) {
+    const degrees = (value, unit) => `${this.number(value, Number.isInteger(value) ? 0 : 1)} ${unit}`.trim();
+    const reason = (value, limit, over) => this.format(this.text(over ? "common.over_limit" : "common.under_limit"), { value, limit });
+    return b2`<div class="pop ${this.pop ?? ""} ${this.popAbove ? "above" : ""}" role="tooltip" ?hidden=${!this.pop}>
+            <div class="pop-in look-scroll">
+                ${off.map((item) => {
+      const { temperature, humidity } = item.status;
+      const range = item.range;
+      const icon = temperature === "cold" ? "mdi:snowflake" : temperature === "warm" ? "mdi:fire" : "mdi:water-percent";
+      return b2`<div class="pop-block">
+                        <div class="pop-name">
+                            <ha-icon class=${temperature ?? "humid"} icon=${icon}></ha-icon><span>${item.name}</span>
+                        </div>
+                        ${temperature ? b2`<div>
+                                      ${reason(
+        this.temperature(item),
+        degrees(temperature === "cold" ? range.temperatureMin : range.temperatureMax, item.unit),
+        temperature === "warm"
+      )}
+                                  </div>` : A}
+                        ${humidity ? b2`<div>
+                                      ${reason(
+        `${this.number(item.humidity, 0)} %`,
+        degrees(humidity === "dry" ? range.humidityMin : range.humidityMax, "%"),
+        humidity === "humid"
+      )}
+                                  </div>` : A}
+                    </div>`;
+    })}
+            </div>
+        </div>`;
+  }
+  closePop() {
+    this.pop = void 0;
+    document.removeEventListener("click", this.outsideClick, true);
+    document.removeEventListener("keydown", this.popKey);
+  }
+  /** The popup goes under the line, or over it where the window has more room there, and scrolls past that room. */
+  placePop(card) {
+    const pop = card.querySelector(".pop");
+    const inside = pop?.querySelector(".pop-in");
+    if (!pop || !inside || !this.pop) return;
+    const box = card.getBoundingClientRect();
+    const below = window.innerHeight - box.bottom - POP_GAP_PX - POP_EDGE_PX;
+    const over = box.top - POP_GAP_PX - POP_EDGE_PX;
+    const frame = pop.offsetHeight - inside.clientHeight;
+    const above = inside.scrollHeight + frame > below && over > below;
+    inside.style.maxHeight = `${Math.max((above ? over : below) - frame, POP_LEAST_PX)}px`;
+    markBar(this, inside);
+    if (above !== this.popAbove) this.popAbove = above;
+  }
+  stopFollowing() {
+    window.removeEventListener("resize", this.place);
+    window.removeEventListener("scroll", this.place, true);
+    this.grown?.disconnect();
+  }
+  // ---- The curves ----
   /** The last 24 hours' temperature, and the humidity's behind it, each scaled to its own values. */
   curve(item, now, box) {
     const line = (list) => list.map(([x2, y3]) => `${x2.toFixed(2)},${y3.toFixed(2)}`).join(" ");
@@ -2290,15 +3901,7 @@ var ClimateOverviewCard = class extends i4 {
       box.height,
       HUMIDITY_LIMITS
     ) : [];
-    return b2`<svg
-            class="curve"
-            viewBox="0 0 ${box.width} ${box.height}"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-            @pointermove=${(event) => this.tip(event, item, now, box.height)}
-            @pointerleave=${this.hideTip}
-            @pointercancel=${this.hideTip}
-        >
+    return b2`<svg class="curve" viewBox="0 0 ${box.width} ${box.height}" preserveAspectRatio="none" aria-hidden="true">
             ${this.grid(now, box)} ${humidity.length ? w`<polyline class="hum" points=${line(humidity)} />` : A}
             ${temperature.length ? w`<polyline class="fill" points="0,${box.height} ${line(temperature)} ${box.width},${box.height}" />
                           <polyline class="temp" points=${line(temperature)} />` : A}
@@ -2320,27 +3923,21 @@ var ClimateOverviewCard = class extends i4 {
     })}`;
   }
   /**
-   * The popup over a curve: the time under the mouse, the temperature and humidity nearest it, and a line down the curve
-   * with a dot on each line. Drawn by hand, not with the redraw of the card, as it follows every movement of the mouse. A
-   * finger's tap opens the item instead, as the curve is part of its button.
+   * The tooltip over a curve: the time under the mouse, the temperature and humidity nearest it, and a line down the
+   * curve with a dot on each line. Drawn by hand, not with the redraw of the card, as it follows every movement of the
+   * mouse. A finger's tap opens the item instead.
    */
   tip(event, item, now, height) {
     const card = this.renderRoot.querySelector("ha-card");
-    const tip = card?.querySelector(":scope > .tip");
+    const tip = card?.querySelector(":scope > .look-tip");
     const marker = card?.querySelector(":scope > .marker");
-    if (!card || !tip || !marker || event.pointerType === "touch") return;
-    const curve = event.currentTarget;
-    const style = getComputedStyle(curve);
-    const outer = curve.getBoundingClientRect();
-    const border = (side) => px(style.getPropertyValue(`border-${side}-width`));
-    const box = {
-      left: outer.left + border("left"),
-      width: outer.width - border("left") - border("right"),
-      top: outer.top + border("top"),
-      height: outer.height - border("top") - border("bottom")
-    };
+    const curve = event.currentTarget.querySelector(".curve");
+    if (!card || !tip || !marker || !curve || event.pointerType === "touch") return;
+    const box = curve.getBoundingClientRect();
+    const over = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (!over) return this.hideTip();
     const since = now - HISTORY_HOURS * HOUR_MS2;
-    const at = since + Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * (now - since);
+    const at = since + (event.clientX - box.left) / box.width * (now - since);
     const temperature = readingAt(this.series.get(item.entity) ?? [], now, item.temperature, temperatureSpan(item.unit), at, height);
     if (!temperature) return this.hideTip();
     const humidityId = this.config.humidity_graph !== false ? item.config.humidity : void 0;
@@ -2378,8 +3975,27 @@ var ClimateOverviewCard = class extends i4 {
       minute: "2-digit"
     }).format(time);
   }
-  moreInfo(entityId) {
-    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  // ---- Actions and texts ----
+  gesturesFor(entity) {
+    let gestures = this.gestures.get(entity);
+    if (!gestures) {
+      gestures = new GestureDetector(
+        () => this.config,
+        (gesture) => this.act(entity, gesture)
+      );
+      this.gestures.set(entity, gestures);
+    }
+    return gestures;
+  }
+  act(entity, gesture) {
+    const { tap_action, hold_action, double_tap_action } = this.config ?? {};
+    this.dispatchEvent(
+      new CustomEvent("hass-action", {
+        detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
+        bubbles: true,
+        composed: true
+      })
+    );
   }
   language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
@@ -2391,532 +4007,10 @@ var ClimateOverviewCard = class extends i4 {
     return text.replace(/\{(\w+)\}/g, (match, key) => key in values ? String(values[key]) : match);
   }
   number(value, digits) {
-    return new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+    return numberText(this.language(), value, digits);
   }
   static get styles() {
-    return [
-      fadeStyles,
-      i`
-                :host {
-                    --co-warm: var(--error-color, #db4437);
-                    --co-cold: var(--blue-color, #2196f3);
-                    --co-humid: var(--warning-color, #ffa600);
-                    --co-rise: var(--deep-orange-color, #ff6f22);
-                    --co-fall: var(--blue-color, #2196f3);
-                    --co-temperature: var(--orange-color, #ff9800);
-                    --co-humidity: var(--blue-color, #2196f3);
-                    --co-item: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
-                    /* What each line of items grows by to fill the card's rows: a row's padding, a tile's curve, a chip's padding. */
-                    --co-line-share: 0px;
-                }
-                ha-card {
-                    position: relative;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 8px;
-                    padding: 12px 12px 10px;
-                    box-sizing: border-box;
-                    transition: none;
-                    container-type: inline-size;
-                }
-                ha-card.bare {
-                    justify-content: center;
-                }
-                /* Held, the list scrolls with a thin scrollbar, its room kept so the items don't move when it shows. */
-                ha-card.held .list {
-                    flex: 1 1 0;
-                    min-height: 0;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                }
-                /* Only a list that needs more room than it has keeps its scrollbar's room, and a little more beside it. */
-                ha-card.held .list.scrolls {
-                    scrollbar-gutter: stable;
-                }
-                ha-card.held .list.scrolls .list-body {
-                    padding-right: 6px;
-                }
-                .list-body,
-                .grp {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 8px;
-                }
-                button {
-                    font: inherit;
-                    color: inherit;
-                    background: none;
-                    border: 0;
-                    padding: 0;
-                    cursor: pointer;
-                    text-align: inherit;
-                }
-                small {
-                    color: var(--secondary-text-color);
-                    font-weight: 400;
-                    margin-left: 2px;
-                }
-                ha-icon {
-                    --mdc-icon-size: 16px;
-                    display: inline-flex;
-                    flex: none;
-                }
-                .hd {
-                    display: flex;
-                    flex-wrap: wrap;
-                    align-items: baseline;
-                    column-gap: 12px;
-                    row-gap: 2px;
-                    min-width: 0;
-                }
-                .hd-title {
-                    flex: 1 1 auto;
-                    font-size: 16px;
-                    font-weight: 600;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-                .hd-summary {
-                    font-size: 12px;
-                    color: var(--secondary-text-color);
-                    margin-left: auto;
-                }
-                .hd-summary.bad {
-                    color: var(--co-humid);
-                }
-                /* Held, the header keeps to one line, so the card's height depends on its width alone. */
-                ha-card.held .hd {
-                    flex-wrap: nowrap;
-                }
-                ha-card.held .hd-summary {
-                    min-width: 0;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-                .group {
-                    font-size: 12px;
-                    color: var(--secondary-text-color);
-                    margin: 4px 7px -2px;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-                /* The group's name starts where its items' names do, at their border and padding. */
-                .group:has(+ .items.tiles) {
-                    margin-inline: 11px;
-                }
-                .group:has(+ .items.compact) {
-                    margin-inline: 9px;
-                }
-                .empty {
-                    color: var(--secondary-text-color);
-                    padding: 8px 0;
-                }
-                .item {
-                    box-sizing: border-box;
-                    min-width: 0;
-                    border: 1px solid transparent;
-                }
-                /* Outside its comfort range, an item stands out by a 2 px border and a tint of the same colour. The border's
-                   second pixel is an outline, so the item's content stays where it is on the others, and is drawn over a
-                   tile's curve, which a shadow would go under. */
-                .item.warm,
-                .item.cold,
-                .item.humid {
-                    --co-status: var(--co-warm);
-                    border-color: var(--co-status);
-                    outline: 1px solid var(--co-status);
-                    outline-offset: -2px;
-                    background: color-mix(in srgb, var(--co-status) 12%, transparent);
-                }
-                .item.cold {
-                    --co-status: var(--co-cold);
-                }
-                .item.humid {
-                    --co-status: var(--co-humid);
-                }
-                .name {
-                    display: flex;
-                    align-items: center;
-                    gap: 4px;
-                    min-width: 0;
-                }
-                .n {
-                    min-width: 0;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-                .battery {
-                    color: var(--co-warm);
-                }
-                .t {
-                    font-weight: 500;
-                    white-space: nowrap;
-                }
-                .t.warm {
-                    color: var(--co-warm);
-                }
-                .t.cold {
-                    color: var(--co-cold);
-                }
-                .h {
-                    color: var(--secondary-text-color);
-                    white-space: nowrap;
-                    display: inline-flex;
-                    align-items: center;
-                }
-                .h.off {
-                    color: var(--co-humid);
-                }
-                .arrow {
-                    color: var(--secondary-text-color);
-                }
-                .arrow.up {
-                    color: var(--co-rise);
-                }
-                .arrow.down {
-                    color: var(--co-fall);
-                }
-                .thermo.heating {
-                    color: var(--co-rise);
-                }
-                .thermo.cooling {
-                    color: var(--co-fall);
-                }
-                .sub {
-                    font-size: 11px;
-                    line-height: 15px;
-                    color: var(--secondary-text-color);
-                    min-width: 0;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                    display: flex;
-                    align-items: center;
-                    gap: 3px;
-                }
-                .sub ha-icon {
-                    --mdc-icon-size: 13px;
-                }
-                /* The curve sits on a faint background with a grid, framed on every side in rows and along the top in tiles,
-                   whose own border frames the rest. */
-                .curve {
-                    display: block;
-                    overflow: visible;
-                    background: color-mix(in srgb, var(--secondary-text-color) 5%, transparent);
-                    --co-frame: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
-                }
-                .curve .grid {
-                    stroke: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
-                    stroke-width: 1;
-                }
-                .curve polyline,
-                .curve line {
-                    fill: none;
-                    vector-effect: non-scaling-stroke;
-                    stroke-linejoin: round;
-                }
-                .curve .temp {
-                    stroke: var(--co-temperature);
-                    stroke-width: 2;
-                }
-                .curve .fill {
-                    fill: color-mix(in srgb, var(--co-temperature) 12%, transparent);
-                    stroke: none;
-                }
-                .curve .hum {
-                    stroke: color-mix(in srgb, var(--co-humidity) 55%, transparent);
-                    stroke-width: 1.5;
-                }
-                .tip {
-                    position: absolute;
-                    z-index: 2;
-                    transform: translate(-50%, -100%);
-                    pointer-events: none;
-                    white-space: nowrap;
-                    padding: 4px 8px;
-                    border-radius: 6px;
-                    font-size: 12px;
-                    line-height: 1.4;
-                    background: var(--card-background-color, #fff);
-                    color: var(--primary-text-color);
-                    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
-                    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-                }
-                .tip[hidden],
-                .marker[hidden] {
-                    display: none;
-                }
-                /* The hovered time's line down the curve and a dot on each of its lines. */
-                .marker {
-                    position: absolute;
-                    z-index: 1;
-                    width: 0;
-                    pointer-events: none;
-                }
-                .marker span {
-                    position: absolute;
-                    inset: 0 auto 0 -0.5px;
-                    width: 1px;
-                    background: color-mix(in srgb, var(--primary-text-color) 45%, transparent);
-                }
-                .marker b {
-                    position: absolute;
-                    left: -3px;
-                    width: 6px;
-                    height: 6px;
-                    margin-top: -3px;
-                    border-radius: 50%;
-                    background: var(--co-temperature);
-                    box-shadow: 0 0 0 2px var(--card-background-color, #fff);
-                }
-                .marker b.hum {
-                    background: var(--co-humidity);
-                }
-
-                /* Rows: the name over its details, the curve, the temperature and the humidity. */
-                .items.rows {
-                    display: flex;
-                    flex-direction: column;
-                }
-                .row {
-                    position: relative;
-                    display: grid;
-                    grid-template-columns: minmax(0, 1fr) 84px 88px 44px;
-                    gap: 8px;
-                    align-items: center;
-                    padding: calc(6px + var(--co-line-share) / 2) 6px;
-                    border-radius: 8px;
-                }
-                /* The divider is drawn over a row's top border, and left out next to an item outside its range, so no line
-                   runs into its border. */
-                .row + .row::before {
-                    content: "";
-                    position: absolute;
-                    top: -1px;
-                    left: 6px;
-                    right: 6px;
-                    height: 1px;
-                    background: var(--divider-color);
-                }
-                .row:is(.warm, .cold, .humid)::before,
-                .row:is(.warm, .cold, .humid) + .row::before {
-                    display: none;
-                }
-                .row:is(.warm, .cold, .humid) + .row:is(.warm, .cold, .humid) {
-                    margin-top: 4px;
-                }
-                .row .name {
-                    line-height: 18px;
-                }
-                /* A card of 380 px and less gives its room to the name. Its padding and border take 26 px. */
-                @container (max-width: 354px) {
-                    .row {
-                        grid-template-columns: minmax(0, 1fr) 52px 80px 38px;
-                        gap: 5px;
-                    }
-                }
-                .who {
-                    display: flex;
-                    flex-direction: column;
-                    min-width: 0;
-                }
-                .row .curve {
-                    box-sizing: border-box;
-                    width: 100%;
-                    height: 28px;
-                    border: 1px solid var(--co-frame);
-                    border-radius: 4px;
-                }
-                .t-cell {
-                    display: flex;
-                    align-items: center;
-                    justify-content: flex-end;
-                    gap: 2px;
-                    font-size: 17px;
-                }
-                .t-cell small {
-                    font-size: 12px;
-                }
-                .row .h {
-                    font-size: 13px;
-                    justify-content: flex-end;
-                }
-
-                /* Tiles: the name, the readings, the details and the curve along the bottom. */
-                .items.tiles {
-                    display: grid;
-                    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-                    gap: 8px;
-                }
-                .tile {
-                    display: flex;
-                    flex-direction: column;
-                    padding: 8px 10px 0;
-                    border-radius: 12px;
-                    background: var(--co-item);
-                    border-color: var(--divider-color);
-                    overflow: hidden;
-                }
-                .tile .name {
-                    font-size: 12px;
-                    line-height: 16px;
-                    color: var(--secondary-text-color);
-                }
-                /* The temperature over its details, each on a line of its own, so the tiles side by side show their readings
-                   alike, however wide each temperature is. With room for them all, the details go on the temperature's line,
-                   at the tile's right edge. */
-                .tile .head,
-                .tile .details {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: flex-start;
-                    min-width: 0;
-                }
-                ha-card.inline .tile .head {
-                    flex-direction: row;
-                    align-items: center;
-                    justify-content: space-between;
-                    gap: 12px;
-                }
-                ha-card.inline .tile .details {
-                    flex-direction: row;
-                    align-items: center;
-                    gap: 12px;
-                }
-                ha-card.inline .tile .sub {
-                    margin-top: 0;
-                }
-                .tile .v {
-                    display: flex;
-                    align-items: center;
-                    column-gap: 6px;
-                    margin-top: 2px;
-                }
-                .tile .t {
-                    font-size: 24px;
-                    line-height: 30px;
-                    letter-spacing: -0.5px;
-                }
-                .tile .t small {
-                    font-size: 13px;
-                    letter-spacing: 0;
-                }
-                /* The humidity has a line of its own, so the chips side by side show their readings alike, however wide each
-                   temperature is. */
-                .chip .h {
-                    flex-basis: 100%;
-                }
-                .tile .h {
-                    font-size: 13px;
-                }
-                /* An icon's glyph starts where its box does plus the side its drawing leaves empty: 6 of 24 units on
-                   mdi:water-percent, 5 on mdi:fire and 2 to 3 on the other thermostat icons, so each is moved back by that
-                   to line up with the text. */
-                .tile .h ha-icon {
-                    margin-left: -4px;
-                }
-                .tile .sub ha-icon {
-                    margin-left: -1px;
-                }
-                .tile .sub .thermo.heating {
-                    margin-left: -3px;
-                }
-                .tile .arrow {
-                    --mdc-icon-size: 18px;
-                }
-                .tile .sub {
-                    margin-top: 1px;
-                }
-                /* A tile stretched to a taller neighbour's height keeps its curve along its bottom. */
-                .tile .plot {
-                    position: relative;
-                    display: block;
-                    width: calc(100% + 20px);
-                    margin: auto -10px 0;
-                }
-                .tile .curve {
-                    width: 100%;
-                    height: calc(32px + var(--co-line-share));
-                    border-top: 1px solid var(--co-frame);
-                    box-sizing: content-box;
-                }
-                /* What comes before the curve keeps clear of it, however far the curve is pushed down. */
-                .tile > :has(+ .plot) {
-                    margin-bottom: 6px;
-                }
-                /* The scale sits in the curve's corners, under the mouse's popup and out of the way of its pointer. */
-                .scale {
-                    position: absolute;
-                    pointer-events: none;
-                    font-size: 10px;
-                    line-height: 12px;
-                    padding: 0 8px;
-                    opacity: 0.8;
-                }
-                .scale.scale-t {
-                    left: 0;
-                    color: var(--co-temperature);
-                }
-                .scale.scale-h {
-                    right: 0;
-                    color: var(--co-humidity);
-                }
-                /* Clear of the tile's rounded corners, 12 px in radius, by a few pixels. */
-                .scale.top {
-                    top: 4px;
-                }
-                .scale.bottom {
-                    bottom: 4px;
-                }
-
-                /* Compact: the name over the readings, as many to a line as fit. */
-                .items.compact {
-                    display: grid;
-                    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-                    gap: 6px;
-                }
-                .chip {
-                    display: flex;
-                    flex-direction: column;
-                    padding: calc(5px + var(--co-line-share) / 2) 8px;
-                    border-radius: 10px;
-                    background: var(--co-item);
-                    border-color: var(--divider-color);
-                }
-                .chip .name {
-                    font-size: 11px;
-                    line-height: 15px;
-                    color: var(--secondary-text-color);
-                }
-                .chip .v {
-                    display: flex;
-                    flex-wrap: wrap;
-                    align-items: center;
-                    column-gap: 4px;
-                    line-height: 22px;
-                }
-                .chip .t {
-                    font-size: 16px;
-                }
-                .chip .t small {
-                    font-size: 11px;
-                }
-                .chip .h {
-                    font-size: 11px;
-                }
-                .chip .arrow {
-                    --mdc-icon-size: 14px;
-                }
-                .item:focus-visible {
-                    outline: 2px solid var(--primary-color);
-                    outline-offset: 1px;
-                }
-            `
-    ];
+    return styles;
   }
 };
 __decorateClass([
@@ -2936,19 +4030,25 @@ __decorateClass([
 ], ClimateOverviewCard.prototype, "statistics", 2);
 __decorateClass([
   r5()
+], ClimateOverviewCard.prototype, "narrow", 2);
+__decorateClass([
+  r5()
 ], ClimateOverviewCard.prototype, "filled", 2);
 __decorateClass([
   r5()
 ], ClimateOverviewCard.prototype, "share", 2);
 __decorateClass([
   r5()
-], ClimateOverviewCard.prototype, "lines", 2);
-__decorateClass([
-  r5()
-], ClimateOverviewCard.prototype, "scrolls", 2);
-__decorateClass([
-  r5()
 ], ClimateOverviewCard.prototype, "inline", 2);
+__decorateClass([
+  r5()
+], ClimateOverviewCard.prototype, "lineFit", 2);
+__decorateClass([
+  r5()
+], ClimateOverviewCard.prototype, "pop", 2);
+__decorateClass([
+  r5()
+], ClimateOverviewCard.prototype, "popAbove", 2);
 ClimateOverviewCard = __decorateClass([
   t3("climate-overview-card")
 ], ClimateOverviewCard);

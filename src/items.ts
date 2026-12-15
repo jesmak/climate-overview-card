@@ -25,6 +25,8 @@ export interface Item {
     config: ItemConfig;
     entity: string;
     name: string;
+    /** Whether Home Assistant has no such sensor, as after its entity was renamed. */
+    missing: boolean;
     /** The reading, or null while the sensor has none. */
     temperature: number | null;
     humidity: number | null;
@@ -43,7 +45,7 @@ export interface Item {
 export type Series = [number, number][];
 
 /** A reading, or null for a state that is none, such as unavailable. */
-export function numberOf(state: HassEntity | undefined): number | null {
+function numberOf(state: HassEntity | undefined): number | null {
     if (!state) return null;
     const value = Number.parseFloat(state.state);
     return Number.isFinite(value) ? value : null;
@@ -124,14 +126,15 @@ export function batteryOf(hass: HomeAssistant, entity: string): { entity: string
 }
 
 /**
- * The items of the configuration whose temperature sensor exists. An item with no name of its own is named by its area,
- * or by its device where another unnamed item shares the area, then by the sensor.
+ * The items of the configuration. An item with no name of its own is named by its area, or by its device where another
+ * unnamed item shares the area, then by the sensor. One whose temperature sensor doesn't exist keeps its place, named by
+ * the sensor's id, so a renamed entity shows as missing rather than takes its room off the card.
  */
 export function itemsOf(hass: HomeAssistant, config: ClimateOverviewCardConfig): Item[] {
     // A sensor listed twice is shown once, by its first entry.
     const seen = new Set<string>();
     const configured = (config.items ?? []).filter((item) => {
-        if (!item?.temperature || !hass.states[item.temperature] || seen.has(item.temperature)) return false;
+        if (!item?.temperature || seen.has(item.temperature)) return false;
         seen.add(item.temperature);
         return true;
     });
@@ -142,18 +145,20 @@ export function itemsOf(hass: HomeAssistant, config: ClimateOverviewCardConfig):
         if (area) areaCounts.set(area, (areaCounts.get(area) ?? 0) + 1);
     }
     return configured.map((item) => {
-        const state = hass.states[item.temperature]!;
-        const unit = String(state.attributes.unit_of_measurement ?? "");
+        const state = hass.states[item.temperature];
+        const unit = String(state?.attributes.unit_of_measurement ?? "");
         const area = areaOf(hass, item.temperature);
         const areaName = area && areaCounts.get(area) === 1 ? hass.areas?.[area]?.name : undefined;
         const temperature = numberOf(state);
-        const humidity = item.humidity ? numberOf(hass.states[item.humidity]) : null;
+        // Of a missing sensor nothing is shown, so its humidity marks nothing either.
+        const humidity = state && item.humidity ? numberOf(hass.states[item.humidity]) : null;
         const range = rangeOf(config, item, unit);
         const battery = batteryOf(hass, item.temperature);
         return {
             config: item,
             entity: item.temperature,
-            name: item.name || areaName || deviceName(hass, state),
+            name: item.name || areaName || (state ? deviceName(hass, state) : item.temperature),
+            missing: !state,
             temperature,
             humidity,
             unit,
@@ -174,11 +179,23 @@ export function itemsOf(hass: HomeAssistant, config: ClimateOverviewCardConfig):
 export function sensorsByUnit(items: Item[]): Map<string, string[]> {
     const groups = new Map<string, string[]>();
     for (const item of items) {
+        if (item.missing) continue;
         const group = groups.get(item.unit) ?? [];
         for (const sensor of [item.entity, item.config.humidity]) if (sensor && !group.includes(sensor)) group.push(sensor);
         groups.set(item.unit, group);
     }
     return groups;
+}
+
+/** The lowest and highest temperature now of the items held to the card's own range, or of them all when none is. */
+export function rangeNow(items: Item[]): { low: number; high: number; unit: string } | undefined {
+    const reading = items.filter((item) => item.temperature !== null);
+    const own = reading.filter((item) => item.range && item.config.comfort !== "own");
+    const shown = own.length ? own : reading;
+    // Readings in different units have no common range.
+    if (!shown.length || shown.some((item) => item.unit !== shown[0]!.unit)) return undefined;
+    const values = shown.map((item) => item.temperature!);
+    return { low: Math.min(...values), high: Math.max(...values), unit: shown[0]!.unit };
 }
 
 /** The items in their groups: the ungrouped first under no heading, then each group in the order it first appears. */
@@ -270,7 +287,7 @@ export function bounds(values: number[], span: number, limits?: [number, number]
 }
 
 /** A curve's readings: the last 24 hours up to now, ending at the reading now. */
-export function shownSeries(series: Series, now: number, current: number | null): Series {
+function shownSeries(series: Series, now: number, current: number | null): Series {
     const since = now - HISTORY_HOURS * HOUR_MS;
     const shown: Series = series.filter(([time]) => time >= since && time <= now);
     if (current !== null) shown.push([now, current]);

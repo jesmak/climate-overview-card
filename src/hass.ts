@@ -8,7 +8,7 @@ export interface HassEntity {
 }
 
 /** An entity's entry in the registry, as the frontend hands it to cards. It carries no unique id. */
-export interface HassEntityEntry {
+interface HassEntityEntry {
     entity_id: string;
     device_id?: string | null;
     area_id?: string | null;
@@ -21,21 +21,21 @@ export interface HassEntityEntry {
     name?: string | null;
 }
 
-export interface HassDevice {
+interface HassDevice {
     id: string;
     name: string | null;
     name_by_user: string | null;
     area_id: string | null;
 }
 
-export interface HassArea {
+interface HassArea {
     area_id: string;
     name: string;
     icon?: string | null;
 }
 
 /** One part of an entity's name, as `formatEntityName` puts them together. */
-export interface NamePart {
+interface NamePart {
     type: "entity" | "device" | "area" | "floor";
 }
 
@@ -54,7 +54,8 @@ export interface HomeAssistant {
     formatEntityState?(state: HassEntity): string;
 }
 
-export interface LovelaceCardConfig {
-    type: string;
+/** A tap, hold or double tap's action, in Home Assistant's own format. */
+export interface ActionConfig {
+    action: string;
     [key: string]: unknown;
 }

@@ -1,6 +1,6 @@
 {
     "name": "climate-overview-card",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "description": "Home Assistant dashboard card for many temperature and humidity sensors at once, with each one's reading, trend and last 24 hours, and a comfort range that shows which are off",
     "keywords": [
         "home-assistant",

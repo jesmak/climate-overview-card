@@ -5530,6 +5530,7 @@
             "card": {
                 "type": "custom:climate-overview-card",
                 "title": "Home",
+                "icon": "mdi:home-thermometer-outline",
                 "items": [
                     {
                         "temperature": "sensor.living_room_temperature",
@@ -5570,6 +5571,7 @@
             "card": {
                 "type": "custom:climate-overview-card",
                 "title": "Home",
+                "icon": "mdi:home-thermometer-outline",
                 "items": [
                     {
                         "temperature": "sensor.living_room_temperature",
@@ -5592,6 +5594,7 @@
             "card": {
                 "type": "custom:climate-overview-card",
                 "title": "Home",
+                "icon": "mdi:home-thermometer-outline",
                 "items": [
                     {
                         "temperature": "sensor.living_room_temperature",
@@ -5625,6 +5628,48 @@
                     }
                 ],
                 "layout": "compact"
+            }
+        },
+        {
+            "name": "line",
+            "width": 440,
+            "card": {
+                "type": "custom:climate-overview-card",
+                "title": "Home",
+                "icon": "mdi:home-thermometer-outline",
+                "items": [
+                    {
+                        "temperature": "sensor.living_room_temperature",
+                        "humidity": "sensor.living_room_humidity",
+                        "name": "Living room",
+                        "climate": "climate.living_room_heat_pump"
+                    },
+                    { "temperature": "sensor.kitchen_temperature", "humidity": "sensor.kitchen_humidity", "name": "Kitchen" },
+                    { "temperature": "sensor.bedroom_temperature", "humidity": "sensor.bedroom_humidity", "name": "Bedroom" },
+                    { "temperature": "sensor.study_temperature", "humidity": "sensor.study_humidity", "name": "Study" },
+                    { "temperature": "sensor.guest_room_temperature", "humidity": "sensor.guest_room_humidity", "name": "Guest room" },
+                    { "temperature": "sensor.bathroom_temperature", "humidity": "sensor.bathroom_humidity", "name": "Bathroom" },
+                    { "temperature": "sensor.toilet_temperature", "humidity": "sensor.toilet_humidity", "name": "Toilet" },
+                    {
+                        "temperature": "sensor.wine_cellar_temperature",
+                        "humidity": "sensor.wine_cellar_humidity",
+                        "name": "Wine cellar",
+                        "group": "Other",
+                        "comfort": "own",
+                        "temperature_min": 10,
+                        "temperature_max": 14,
+                        "humidity_min": 55,
+                        "humidity_max": 75
+                    },
+                    {
+                        "temperature": "sensor.yard_temperature",
+                        "humidity": "sensor.yard_humidity",
+                        "name": "Yard",
+                        "group": "Other",
+                        "comfort": "none"
+                    }
+                ],
+                "layout": "line"
             }
         }
     ]

@@ -1,12 +1,14 @@
-import type { ScrollIndicator } from "./fade";
+import type { ChartRows, Layout } from "./types";
 
 /** Replaced at build time with the version in package.json. */
 declare const __CARD_VERSION__: string;
 
 export const CARD_VERSION = __CARD_VERSION__;
 
-/** A held card's list shows both its fading edges and a thin scrollbar. */
-export const DEFAULT_SCROLL_INDICATOR: ScrollIndicator = "both";
+export const LAYOUTS: readonly Layout[] = ["rows", "tiles", "compact", "line"];
+
+export const CHART_ROWS: readonly ChartRows[] = [0.5, 1, 2, 3];
+export const DEFAULT_CHART_ROWS: ChartRows = 1;
 
 /** The comfort range and the trend's threshold by the temperature's unit. Fahrenheit's are Celsius's, rounded. */
 export const CELSIUS = { temperature_min: 19, temperature_max: 23, trend_threshold: 0.2 };
