@@ -1,8 +1,7 @@
 /**
  * The card's visual editor: its layout first, its title and icon, its items (each with settings of its own, in an order
- * that can be changed, filled in from the areas or added one by one), what each item shows, the comfort range, and what a
- * tap, a hold and a double tap do. A setting that does nothing in the layout chosen is hidden. Rows and height are set in
- * YAML only.
+ * that can be changed, filled in from the areas or added one by one), what each item shows, and the comfort range. A
+ * setting that does nothing in the layout chosen is hidden. Rows and height are set in YAML only.
  */
 import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
@@ -10,24 +9,14 @@ import { customElement, property, state } from "lit/decorators.js";
 
 import { configFromForm, formData, partsOf, tidyConfig } from "./config";
 import { CHART_ROWS, LAYOUTS } from "./const";
-import {
-    Typing,
-    dropdown,
-    editorList,
-    editorListStyle,
-    editorTools,
-    helperOf,
-    interactionsSection,
-    layoutField,
-    shownField,
-    typedOnly,
-} from "./editor-parts";
+import { Typing, dropdown, editorList, editorListStyle, editorTools, helperOf, layoutField, shownField, typedOnly } from "./editor-parts";
 import type { Text } from "./editor-parts";
 import { numberText } from "./format";
 import type { HomeAssistant } from "./hass";
 import { itemsFromAreas, itemsOf } from "./items";
 import type { Item } from "./items";
 import { browserLanguage, translate } from "./localize/localize";
+import { iconOf } from "./size";
 import type { ClimateOverviewCardConfig, ItemConfig } from "./types";
 
 interface SchemaEntry {
@@ -62,8 +51,14 @@ function itemSchema(item: ItemConfig, unit: string, text: Text): unknown[] {
     ];
 }
 
-function topSchema(text: Text): unknown[] {
-    return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
+/** The icon's colour is offered only while there is an icon. */
+function topSchema(config: ClimateOverviewCardConfig, text: Text): unknown[] {
+    return [
+        layoutField(LAYOUTS, text),
+        { name: "title", selector: { text: {} } },
+        { name: "icon", selector: { icon: {} } },
+        ...(iconOf(config) ? [{ name: "icon_color", selector: { boolean: {} } }] : []),
+    ];
 }
 
 function restSchema(config: ClimateOverviewCardConfig, unit: string, text: Text): unknown[] {
@@ -102,7 +97,6 @@ function restSchema(config: ClimateOverviewCardConfig, unit: string, text: Text)
             flatten: true,
             schema: [{ name: "comfort", selector: { boolean: {} } }, ...(config.comfort !== false ? bounds(unit) : [])],
         },
-        interactionsSection(),
     ];
 }
 
@@ -142,7 +136,7 @@ export class ClimateOverviewCardEditor extends LitElement {
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
             ></ha-form>`;
-        return html`${form(topSchema(this.text))} ${this.items()} ${form(restSchema(this.config, unit, this.text))}`;
+        return html`${form(topSchema(this.config, this.text))} ${this.items()} ${form(restSchema(this.config, unit, this.text))}`;
     }
 
     /** The items in their order, each opening its own settings under it, with buttons to move and remove it. */
@@ -275,7 +269,7 @@ export class ClimateOverviewCardEditor extends LitElement {
     private readonly text = (key: string): string => translate(this.language(), key);
 
     private helper(name: string): string | undefined {
-        return helperOf(this.text, name)?.replace("{title}", this.text("common.title"));
+        return helperOf(this.text, name, this.text("common.title"));
     }
 
     private language(): string {

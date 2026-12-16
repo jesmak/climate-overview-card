@@ -22,7 +22,7 @@ describe("the least rows", () => {
         expect(minRows(config({ layout: "tiles", chart_rows: 3 }))).toBe(6);
         expect(minRows(config({ layout: "tiles", graph: false }))).toBe(3);
         // Without a header, 34 of frame and a tile of 152 are 186 px, 2 over three rows. Without its details they fit.
-        const bare = config({ layout: "tiles", title: " ", comfort: false });
+        const bare = config({ layout: "tiles", title: " ", icon: "", comfort: false });
         expect(minRows(bare)).toBe(4);
         expect(minRows({ ...bare, min_max: false })).toBe(3);
         // Every name blank leaves out the name's line too. An empty one is the area's.
@@ -34,16 +34,16 @@ describe("the least rows", () => {
 });
 
 describe("the header", () => {
-    it("goes without a title when no item is held to a range, as there is nothing to count", () => {
-        expect(hasHeader(config({ title: " " }))).toBe(true);
-        expect(hasHeader(config({ title: " ", items: [{ temperature: "sensor.yard", comfort: "none" }] }))).toBe(false);
+    it("goes without a title and an icon when no item is held to a range, as there is nothing to count", () => {
+        expect(hasHeader(config({ title: " ", icon: "" }))).toBe(true);
+        expect(hasHeader(config({ title: " ", icon: "", items: [{ temperature: "sensor.yard", comfort: "none" }] }))).toBe(false);
     });
 
     it("goes only without a title, an icon and the count", () => {
         expect(hasHeader(config())).toBe(true);
         expect(hasHeader(config({ title: "" }))).toBe(true);
-        expect(hasHeader(config({ title: " ", summary: false }))).toBe(false);
-        expect(hasHeader(config({ title: " ", summary: false, icon: "mdi:home" }))).toBe(true);
+        expect(hasHeader(config({ title: " ", summary: false, icon: "" }))).toBe(false);
+        expect(hasHeader(config({ title: " ", summary: false }))).toBe(true);
     });
 });
 

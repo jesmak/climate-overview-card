@@ -111,16 +111,35 @@ function deviceName(hass: HomeAssistant, state: HassEntity): string {
     return String(state.attributes.friendly_name ?? state.entity_id);
 }
 
+type Entities = NonNullable<HomeAssistant["entities"]>;
+
+/** Each device's sensors, gone through once for each registry, as Home Assistant hands the cards a new one when it changes. */
+const deviceSensors = new WeakMap<Entities, Map<string, string[]>>();
+
+function sensorsByDevice(entities: Entities): Map<string, string[]> {
+    let devices = deviceSensors.get(entities);
+    if (!devices) {
+        devices = new Map();
+        for (const entry of Object.values(entities)) {
+            if (!entry?.device_id || !entry.entity_id.startsWith("sensor.")) continue;
+            const sensors = devices.get(entry.device_id);
+            if (sensors) sensors.push(entry.entity_id);
+            else devices.set(entry.device_id, [entry.entity_id]);
+        }
+        deviceSensors.set(entities, devices);
+    }
+    return devices;
+}
+
 /** The battery sensor of a sensor's device and its level, when the device has one that reads. */
 export function batteryOf(hass: HomeAssistant, entity: string): { entity: string; level: number } | undefined {
     const device = hass.entities?.[entity]?.device_id;
     if (!device || !hass.entities) return undefined;
-    for (const entry of Object.values(hass.entities)) {
-        if (entry?.device_id !== device || !entry.entity_id.startsWith("sensor.")) continue;
-        const state = hass.states[entry.entity_id];
+    for (const sensor of sensorsByDevice(hass.entities).get(device) ?? []) {
+        const state = hass.states[sensor];
         if (state?.attributes.device_class !== "battery") continue;
         const level = numberOf(state);
-        if (level !== null) return { entity: entry.entity_id, level };
+        if (level !== null) return { entity: sensor, level };
     }
     return undefined;
 }

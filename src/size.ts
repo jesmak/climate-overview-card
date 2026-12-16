@@ -2,7 +2,7 @@
  * The card's size from its configuration: the least rows it can be held to, its columns in a sections view, and how the
  * room its rows leave over is shared between its lines of items.
  */
-import { DEFAULT_CHART_ROWS } from "./const";
+import { DEFAULT_CHART_ROWS, DEFAULT_ICON } from "./const";
 import { gridRows } from "./list-size";
 import type { ChartRows, ClimateOverviewCardConfig } from "./types";
 
@@ -24,10 +24,15 @@ export function chartRowsOf(config: ClimateOverviewCardConfig): ChartRows {
     return config.chart_rows ?? DEFAULT_CHART_ROWS;
 }
 
+/** The card's icon, or an empty text for none. */
+export function iconOf(config: ClimateOverviewCardConfig): string {
+    return config.icon ?? DEFAULT_ICON;
+}
+
 /** Whether the configuration can give the card a header: a title, an icon, or the count, which takes an item held to a range. */
 export function hasHeader(config: ClimateOverviewCardConfig): boolean {
     const counts = config.comfort !== false && config.summary !== false && (config.items ?? []).some((item) => item.comfort !== "none");
-    return config.title == null || !blank(config.title) || Boolean(config.icon) || counts;
+    return config.title == null || !blank(config.title) || iconOf(config) !== "" || counts;
 }
 
 function tileHeight(config: ClimateOverviewCardConfig): number {

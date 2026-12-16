@@ -1,7 +1,7 @@
 import { css } from "lit";
 
 import { fadeStyles } from "./fade";
-import { lookDialog, lookHeader, lookLine, lookPlot, lookScroll, lookTip } from "./look";
+import { lookDialog, lookHeader, lookLine, lookMessage, lookPlot, lookScroll, lookTip } from "./look";
 
 export const styles = [
     lookHeader,
@@ -9,6 +9,7 @@ export const styles = [
     lookPlot,
     lookTip,
     lookLine,
+    lookMessage,
     lookDialog,
     fadeStyles,
     css`
@@ -70,6 +71,10 @@ export const styles = [
             --mdc-icon-size: 20px;
         }
 
+        .look-message ha-icon {
+            --mdc-icon-size: inherit;
+        }
+
         .pill {
             flex: none;
             padding: 0 8px;
@@ -79,6 +84,14 @@ export const styles = [
             white-space: nowrap;
             color: var(--co-state);
             background: color-mix(in srgb, var(--co-state) 15%, transparent);
+        }
+
+        /* A tick, as high as the words it stands for. */
+        .pill ha-icon {
+            --mdc-icon-size: 14px;
+            display: flex;
+            height: 18px;
+            align-items: center;
         }
 
         .pill.off {
@@ -128,10 +141,12 @@ export const styles = [
             white-space: nowrap;
         }
 
-        .empty {
-            font-size: 13px;
-            line-height: 20px;
-            color: var(--secondary-text-color);
+        /* With no items, the text that says so is in the middle of what the header leaves. */
+        .list.empty {
+            flex: 1 1 auto;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
         }
 
         /* ---- An item ---- */
@@ -143,7 +158,7 @@ export const styles = [
             min-width: 0;
         }
 
-        .item.taps {
+        .item.opens {
             cursor: pointer;
         }
 
@@ -282,6 +297,11 @@ export const styles = [
             text-overflow: ellipsis;
         }
 
+        /* Its target is taller than the line, and takes no height of its own. */
+        .sub .look-ids-button {
+            margin-block: -5px;
+        }
+
         /* ---- The curves ---- */
 
         .curve {
@@ -396,7 +416,7 @@ export const styles = [
             min-width: 0;
         }
 
-        .groups.rows :is(.group, .empty) {
+        .groups.rows .group {
             grid-column: 1 / -1;
         }
 
@@ -685,6 +705,9 @@ export const styles = [
 
         .look-line {
             border-radius: var(--ha-card-border-radius, 12px);
+        }
+
+        .look-line[role="button"] {
             cursor: pointer;
         }
 
@@ -765,6 +788,12 @@ export const styles = [
             --mdc-icon-size: 13px;
         }
 
+        .pop-id {
+            color: var(--secondary-text-color);
+            overflow-wrap: anywhere;
+            user-select: text;
+        }
+
         .pop-name ha-icon {
             --mdc-icon-size: 13px;
         }
@@ -772,8 +801,6 @@ export const styles = [
         .look-dialog {
             padding: 0;
             overflow: hidden;
-            /* The browser's own limit leaves it narrower than its card in a narrow window. */
-            max-width: none;
         }
 
         /* In the dialog the card shrinks to the dialog's height, and its list scrolls, never the dialog. It draws no frame of
@@ -795,11 +822,11 @@ export const styles = [
         /* ---- Hover ---- */
 
         @media (hover: hover) {
-            .item.taps:hover:not(:has(.part:hover)) .cover {
+            .item.opens:hover:not(:has(.part:hover)) .cover {
                 background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
             }
 
-            .item.taps:is(.warm, .cold, .humid):hover:not(:has(.part:hover)) .cover {
+            .item.opens:is(.warm, .cold, .humid):hover:not(:has(.part:hover)) .cover {
                 background: color-mix(in srgb, var(--co-status) 24%, transparent);
             }
 
@@ -807,7 +834,7 @@ export const styles = [
                 color: var(--primary-text-color);
             }
 
-            .look-line:hover:not(:has(.look-rest-long:hover, .look-rest-short:hover)) {
+            .look-line[role="button"]:hover:not(:has(.look-rest-long:hover, .look-rest-short:hover)) {
                 background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
             }
         }

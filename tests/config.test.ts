@@ -16,6 +16,8 @@ describe("tidying the editor's configuration", () => {
             comfort: true,
             summary: true,
             battery_threshold: 20,
+            icon: "mdi:home-thermometer-outline",
+            icon_color: true,
             temperature_min: 19,
             temperature_max: 23,
             humidity_min: 30,
@@ -82,6 +84,17 @@ describe("the forms' data", () => {
         };
         expect(through(config)).toEqual(config);
         expect(through({ type: TYPE })).toEqual({ type: TYPE });
+    });
+
+    it("shows the default icon, and keeps one that is cleared as none", () => {
+        expect(formData({ type: TYPE }, "°C")).toMatchObject({ icon: "mdi:home-thermometer-outline", icon_color: true });
+        expect(through({ type: TYPE }, { icon: undefined })).toEqual({ type: TYPE, icon: "" });
+        expect(through({ type: TYPE, icon: "" })).toEqual({ type: TYPE, icon: "" });
+        expect(through({ type: TYPE }, { icon: "mdi:home", icon_color: false })).toEqual({
+            type: TYPE,
+            icon: "mdi:home",
+            icon_color: false,
+        });
     });
 
     it("turns an unticked part off and a ticked one back on", () => {

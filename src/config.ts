@@ -2,7 +2,7 @@
  * The configuration as the editor writes it: the defaults it shows, the parts it ticks, and the tidying that leaves out
  * every value that is a default or empty, so an edited configuration stays as short as one written by hand.
  */
-import { CELSIUS, DEFAULT_BATTERY_THRESHOLD, DEFAULT_CHART_ROWS, DEFAULT_HUMIDITY, FAHRENHEIT } from "./const";
+import { CELSIUS, DEFAULT_BATTERY_THRESHOLD, DEFAULT_CHART_ROWS, DEFAULT_HUMIDITY, DEFAULT_ICON, FAHRENHEIT } from "./const";
 import type { ClimateOverviewCardConfig, ItemConfig } from "./types";
 
 /** The parts that show unless the configuration turns them off, in the order the card shows them. */
@@ -25,6 +25,8 @@ export function editorDefaults(unit: string): Record<string, unknown> {
         ...DEFAULT_HUMIDITY,
         battery_threshold: DEFAULT_BATTERY_THRESHOLD,
         layout: "rows",
+        icon: DEFAULT_ICON,
+        icon_color: true,
         columns: "auto",
         chart_rows: DEFAULT_CHART_ROWS,
         comfort: true,
@@ -43,7 +45,8 @@ export function formData(config: ClimateOverviewCardConfig, unit: string): Recor
 /** The forms' data as the configuration, its items kept as they were. The parts another layout has stay as they are. */
 export function configFromForm(data: Record<string, unknown>, before: ClimateOverviewCardConfig, unit: string): ClimateOverviewCardConfig {
     const { shown, ...rest } = data;
-    const config: Record<string, unknown> = { ...rest, items: before.items };
+    // The forms show the defaults, so an icon that is gone was cleared.
+    const config: Record<string, unknown> = { ...rest, icon: rest.icon ?? "", items: before.items };
     if (Array.isArray(shown)) {
         for (const part of partsOf(before)) config[part] = shown.includes(part);
     }
@@ -56,8 +59,8 @@ const empty = (value: unknown) => value === undefined || value === null || Strin
 
 /**
  * Leaves out the defaults for the unit, the parts left on, empty values, and of each item its `comfort: card` and its own
- * bounds unless it has a range of its own. An empty title written in YAML is kept, as it hides the title. Each item's sensor comes first,
- * as it reads in YAML.
+ * bounds unless it has a range of its own. An empty title written in YAML is kept, as it hides the title, and so is an empty
+ * icon, which is none. Each item's sensor comes first, as it reads in YAML.
  */
 export function tidyConfig(value: ClimateOverviewCardConfig, unit: string): ClimateOverviewCardConfig {
     const config: ClimateOverviewCardConfig = { ...value };
@@ -68,9 +71,8 @@ export function tidyConfig(value: ClimateOverviewCardConfig, unit: string): Clim
     for (const key of PARTS) {
         if (config[key] === true) delete config[key];
     }
-    if (config.title == null) delete config.title;
     for (const key of Object.keys(record)) {
-        if (key !== "title" && empty(record[key])) delete record[key];
+        if (record[key] == null || (key !== "title" && key !== "icon" && empty(record[key]))) delete record[key];
     }
     config.items = (config.items ?? [])
         .filter((item) => item?.temperature)

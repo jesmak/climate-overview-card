@@ -5,7 +5,7 @@
         "title": "Olosuhteet",
         "invalid_configuration": "Virheelliset asetukset",
         "invalid_height": "Virheellinen height. Sen on oltava luku pikseleinä, vähintään {min}.",
-        "no_items": "Ei vielä antureita. Lisää ne kortin asetuksista.",
+        "no_items": "Lisää anturit kortin asetuksista",
         "unavailable": "Ei saatavilla",
         "summary_outside_one": "{count} kohde mukavuusalueen ulkopuolella",
         "summary_outside_other": "{count} kohdetta mukavuusalueen ulkopuolella",
@@ -20,6 +20,7 @@
         "trend_flat": "Tasainen",
         "removed_options": "Nämä asetukset eivät ole enää käytössä, {options}. Poista ne.",
         "invalid_layout": "Virheellinen layout. Sen on oltava rows, tiles, compact tai line.",
+        "invalid_icon_color": "Virheellinen icon_color. Sen on oltava true tai false.",
         "invalid_chart_rows": "Virheellinen chart_rows. Sen on oltava 0.5, 1, 2 tai 3.",
         "invalid_rows": "Virheellinen rows. Sen on oltava kokonaisluku, vähintään {min}.",
         "missing": "Anturia ei löydy",
@@ -76,6 +77,8 @@
         "humidity_min": "Alin mukava kosteus",
         "humidity_max": "Ylin mukava kosteus",
         "icon": "Kuvake",
+        "icon_helper": "Tyhjäksi jätettynä kuvaketta ei näytetä",
+        "icon_color": "Väritä kuvake tilan mukaan",
         "layout_line": "Rivi",
         "chart_rows": "Kuvaajan korkeus riveinä",
         "chart_rows_0_5": "Puoli riviä, ilman asteikkoa",
@@ -89,10 +92,6 @@
         "part_thermostat": "Termostaatti",
         "part_battery": "Paristovaroitus",
         "part_graph": "Viimeisen 24 tunnin kuvaaja",
-        "part_humidity_graph": "Kosteus kuvaajassa",
-        "interactions": "Toiminnot",
-        "tap_action": "Napautus",
-        "hold_action": "Pitkä painallus",
-        "double_tap_action": "Kaksoisnapautus"
+        "part_humidity_graph": "Kosteus kuvaajassa"
     }
 }

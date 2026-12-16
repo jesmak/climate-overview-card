@@ -43,31 +43,29 @@ and reorder them.
 
 Every option is in the visual editor, except `rows` and `height`, which are set in YAML.
 
-| Name                | Type    | Description                                                                                                       | Default                                          |
-| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `items`             | list    | The sensors, each as in the table below                                                                           |                                                  |
-| `layout`            | string  | `rows`, `tiles`, `compact` or `line`, see [Layouts](#layouts)                                                     | `rows`                                           |
-| `title`             | string  | The card's title. A space hides it. With no title, no icon and no count the whole header goes                     | Climate                                          |
-| `icon`              | string  | An icon before the title, and the line's icon                                                                     | none, in the line `mdi:home-thermometer-outline` |
-| `columns`           | number  | The tiles' columns, 1 to 6, or `auto` for as many as fit. Only for `tiles`                                        | `auto`                                           |
-| `trend`             | boolean | A trend arrow after the temperature                                                                               | `true`                                           |
-| `trend_threshold`   | number  | How much the temperature must change in an hour before the arrow shows it rising or falling, in the sensor's unit | 0.2 (°C), 0.4 (°F)                               |
-| `min_max`           | boolean | The last 24 hours' lowest and highest temperature, in rows and tiles                                              | `true`                                           |
-| `graph`             | boolean | The curve of the last 24 hours, in rows and tiles                                                                 | `true`                                           |
-| `humidity_graph`    | boolean | The humidity's curve behind the temperature's                                                                     | `true`                                           |
-| `chart_rows`        | number  | The height of a tile's curve in rows of a sections view, 0.5, 1, 2 or 3. At 0.5 it has no scale                   | 1                                                |
-| `thermostat`        | boolean | An item's thermostat, where it has one                                                                            | `true`                                           |
-| `battery`           | boolean | A warning on an item whose sensor's battery is low                                                                | `true`                                           |
-| `battery_threshold` | number  | The battery level, in percent, below which the warning shows                                                      | 20                                               |
-| `comfort`           | boolean | Whether the items are held to a comfort range                                                                     | `true`                                           |
-| `temperature_min`   | number  | The lowest comfortable temperature, in the sensors' unit                                                          | 19 (°C), 66 (°F)                                 |
-| `temperature_max`   | number  | The highest comfortable temperature                                                                               | 23 (°C), 73 (°F)                                 |
-| `humidity_min`      | number  | The lowest comfortable humidity, in percent                                                                       | 30                                               |
-| `humidity_max`      | number  | The highest comfortable humidity, in percent                                                                      | 60                                               |
-| `summary`           | boolean | How many items are outside their comfort range, next to the title                                                 | `true`                                           |
-| `tap_action`        | object  | What tapping an item does, as for Home Assistant's own cards, on the item's temperature sensor                    | `action: more-info`                              |
-| `hold_action`       | object  | What holding an item does                                                                                         | none                                             |
-| `double_tap_action` | object  | What a double tap on an item does                                                                                 | none                                             |
+| Name                | Type    | Description                                                                                                       | Default                        |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `items`             | list    | The sensors, each as in the table below                                                                           |                                |
+| `layout`            | string  | `rows`, `tiles`, `compact` or `line`, see [Layouts](#layouts)                                                     | `rows`                         |
+| `title`             | string  | The card's title. A space hides it. With no title, no icon and no count the whole header goes                     | Climate                        |
+| `icon`              | string  | The icon before the title, or at the start of the line. An empty one (`""`) is no icon                            | `mdi:home-thermometer-outline` |
+| `icon_color`        | boolean | Whether the icon is green while every item is within its comfort range and amber when one isn't                   | `true`                         |
+| `columns`           | number  | The tiles' columns, 1 to 6, or `auto` for as many as fit. Only for `tiles`                                        | `auto`                         |
+| `trend`             | boolean | A trend arrow after the temperature                                                                               | `true`                         |
+| `trend_threshold`   | number  | How much the temperature must change in an hour before the arrow shows it rising or falling, in the sensor's unit | 0.2 (°C), 0.4 (°F)             |
+| `min_max`           | boolean | The last 24 hours' lowest and highest temperature, in rows and tiles                                              | `true`                         |
+| `graph`             | boolean | The curve of the last 24 hours, in rows and tiles                                                                 | `true`                         |
+| `humidity_graph`    | boolean | The humidity's curve behind the temperature's                                                                     | `true`                         |
+| `chart_rows`        | number  | The height of a tile's curve in rows of a sections view, 0.5, 1, 2 or 3. At 0.5 it has no scale                   | 1                              |
+| `thermostat`        | boolean | An item's thermostat, where it has one                                                                            | `true`                         |
+| `battery`           | boolean | A warning on an item whose sensor's battery is low                                                                | `true`                         |
+| `battery_threshold` | number  | The battery level, in percent, below which the warning shows                                                      | 20                             |
+| `comfort`           | boolean | Whether the items are held to a comfort range                                                                     | `true`                         |
+| `temperature_min`   | number  | The lowest comfortable temperature, in the sensors' unit                                                          | 19 (°C), 66 (°F)               |
+| `temperature_max`   | number  | The highest comfortable temperature                                                                               | 23 (°C), 73 (°F)               |
+| `humidity_min`      | number  | The lowest comfortable humidity, in percent                                                                       | 30                             |
+| `humidity_max`      | number  | The highest comfortable humidity, in percent                                                                      | 60                             |
+| `summary`           | boolean | How many items are outside their comfort range, next to the title                                                 | `true`                         |
 
 ### Options set in YAML only
 
@@ -109,9 +107,10 @@ readings, as many items to a line as fit.
 
 `line` is one row with the title and the items outside their comfort range, or only how many are too cold, too warm or
 off by their humidity where the names don't fit. Pointing at them shows what is wrong with each and the limit it has
-passed, and a click or a tap keeps that open. With every item within its range the icon is green and the line shows the
-range their temperatures are in. With the title hidden, the line says in its place how many items are outside their range, or that all are within it.
-A tap anywhere else on the line opens the whole card in rows.
+passed, and a click or a tap keeps that open. A sensor Home Assistant doesn't have is among them. With every item within
+its range the icon is green and the line shows the range their temperatures are in. With the title hidden, the line says
+in its place how many items are outside their range, or that all are within it. A tap anywhere else on the line opens the
+whole card in rows.
 
 <p>
 <img src="https://raw.githubusercontent.com/jesmak/climate-overview-card/main/docs/images/line-light.png#gh-light-mode-only" width="450" alt="The line layout, the title Home and after it the bathroom's 18.2° in blue and the toilet's 24.0° in red">
@@ -130,8 +129,9 @@ humidity, a line down the curve and a dot on each line.
 With them come the last 24 hours' lowest and highest temperature and the thermostat's target, with an icon for its mode
 that is coloured while it heats or cools.
 
-Tapping an item opens its temperature sensor's details, or does what `tap_action` says. Tapping the humidity or the
-thermostat opens that one's own details. A sensor Home Assistant doesn't have keeps its place in the card and says so.
+Tapping an item opens its temperature sensor's details. Tapping the humidity or the thermostat opens that one's own
+details. A sensor Home Assistant doesn't have keeps its place in the card and says so, with its entity ID behind an info
+button.
 
 The trend arrow compares the temperature now with an hour ago. It points up in orange when the temperature has risen by
 more than `trend_threshold`, down in blue when it has fallen by more, and straight ahead when it has held.
@@ -143,8 +143,9 @@ own. A sensor without a battery, such as a wired one, never shows it.
 
 An item outside its comfort range is tinted red when it is too warm, blue when it is too cold, and amber when only its
 humidity is outside. A temperature that is out is coloured like the tint, and a humidity that is out is amber. The header
-counts the items that are out, or says that all of them are within their range. A fridge, a cellar or a cabin kept just
-above freezing gets a range of its own, and the yard none.
+counts the items that are out, or says that all of them are within their range. On a card under 300 pixels wide it has
+only the number or a tick. The icon has no colour when no item with a reading is held to a range. A fridge, a cellar or a
+cabin kept just above freezing gets a range of its own, and the yard none.
 
 ### Colours
 
@@ -171,9 +172,10 @@ card fetches them again every five minutes.
 
 The card takes a whole section. Tiles, compact and the line can be narrowed to half of one in the layout tab. The layout
 follows the card's own width. Under 400 pixels its padding narrows, and rows put the humidity under the temperature.
-In rows the names take the room the longest one needs, and the curves the rest, up to 180 pixels. Tiles take as many columns as fit, at least 132 pixels each, unless `columns` sets them. With fewer tiles than fit, they
-share the whole width. When every tile has room to spare for its humidity, lowest and highest and thermostat beside its
-temperature, they go on the temperature's line.
+In rows the names take the room the longest one needs, and the curves the rest, up to 180 pixels. Tiles take as many
+columns as fit, at least 132 pixels each, unless `columns` sets them. With fewer tiles than fit, they share the whole
+width. When every tile has room to spare for its humidity, lowest and highest and thermostat beside its temperature,
+they go on the temperature's line.
 
 Its height is in whole rows of a sections view, from the layout tab, or from `rows` where there is none. Without either
 the card takes the whole rows its items need. The items grow alike to fill them, rows and compact by their padding and
@@ -260,6 +262,9 @@ list that scrolls shows a thin scrollbar with fading edges.
 A tile's curve has its scale at every height, and `chart_rows: 0.5` gives a lower curve without one. The layout tab no
 longer lets a card in rows be narrower than a section.
 
+The header has an icon of its own now, in the colour of the comfort range. `icon_color: false` leaves out the colour, and
+`icon: ""` the icon.
+
 The items, the comfort ranges and the other options carry over as they are.
 
 ## Translating
@@ -291,7 +296,6 @@ is the file the Marketplace installs and is committed to the repository.
 | `src/styles.ts`                | The card's styles                                                                                         |
 | `src/format.ts`                | Numbers in the viewer's language                                                                          |
 | `src/list-size.ts`             | The card's height on the rows of a sections view, shared with the author's other cards                    |
-| `src/actions.ts`               | Tap, hold and double tap, shared with the author's other cards                                            |
 | `src/look.ts`                  | The look shared with the author's other cards                                                             |
 | `src/editor-parts.ts`          | The editor's parts shared with the author's other cards                                                   |
 | `src/fade.ts`                  | The faded edges of a list that scrolls, shared with the author's other cards                              |

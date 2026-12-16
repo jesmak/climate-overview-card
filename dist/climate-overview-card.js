@@ -710,63 +710,9 @@ var c4 = e5(class extends i5 {
   }
 });
 
-// src/actions.ts
-var HOLD_MS = 500;
-var DOUBLE_TAP_MS = 250;
-function hasAction(action) {
-  return action !== void 0 && action.action !== "none";
-}
-function isTappable(config) {
-  return config.tap_action === void 0 || hasAction(config.tap_action) || hasAction(config.hold_action) || hasAction(config.double_tap_action);
-}
-var GestureDetector = class {
-  constructor(config, fire) {
-    this.config = config;
-    this.fire = fire;
-    this.held = false;
-  }
-  pointerDown(event) {
-    this.held = false;
-    clearTimeout(this.holdTimer);
-    if (event.button === 0 && hasAction(this.config()?.hold_action)) {
-      this.holdTimer = setTimeout(() => {
-        this.held = true;
-        this.fire("hold");
-      }, HOLD_MS);
-    }
-  }
-  pointerUp() {
-    clearTimeout(this.holdTimer);
-  }
-  click() {
-    if (this.held) {
-      this.held = false;
-      return;
-    }
-    if (!hasAction(this.config()?.double_tap_action)) {
-      this.fire("tap");
-      return;
-    }
-    if (this.tapTimer !== void 0) {
-      clearTimeout(this.tapTimer);
-      this.tapTimer = void 0;
-      this.fire("double_tap");
-      return;
-    }
-    this.tapTimer = setTimeout(() => {
-      this.tapTimer = void 0;
-      this.fire("tap");
-    }, DOUBLE_TAP_MS);
-  }
-  dispose() {
-    clearTimeout(this.holdTimer);
-    clearTimeout(this.tapTimer);
-    this.tapTimer = void 0;
-  }
-};
-
 // src/const.ts
 var CARD_VERSION = "2.0.0";
+var DEFAULT_ICON = "mdi:home-thermometer-outline";
 var LAYOUTS = ["rows", "tiles", "compact", "line"];
 var CHART_ROWS = [0.5, 1, 2, 3];
 var DEFAULT_CHART_ROWS = 1;
@@ -792,6 +738,8 @@ function editorDefaults(unit) {
     ...DEFAULT_HUMIDITY,
     battery_threshold: DEFAULT_BATTERY_THRESHOLD,
     layout: "rows",
+    icon: DEFAULT_ICON,
+    icon_color: true,
     columns: "auto",
     chart_rows: DEFAULT_CHART_ROWS,
     comfort: true
@@ -806,7 +754,7 @@ function formData(config, unit) {
 }
 function configFromForm(data, before, unit) {
   const { shown, ...rest } = data;
-  const config = { ...rest, items: before.items };
+  const config = { ...rest, icon: rest.icon ?? "", items: before.items };
   if (Array.isArray(shown)) {
     for (const part of partsOf(before)) config[part] = shown.includes(part);
   }
@@ -824,9 +772,8 @@ function tidyConfig(value, unit) {
   for (const key of PARTS) {
     if (config[key] === true) delete config[key];
   }
-  if (config.title == null) delete config.title;
   for (const key of Object.keys(record)) {
-    if (key !== "title" && empty(record[key])) delete record[key];
+    if (record[key] == null || key !== "title" && key !== "icon" && empty(record[key])) delete record[key];
   }
   config.items = (config.items ?? []).filter((item) => item?.temperature).map((item) => {
     const kept = Object.fromEntries(Object.entries(item).filter(([, value2]) => !empty(value2)));
@@ -840,10 +787,10 @@ function tidyConfig(value, unit) {
 }
 
 // src/editor-parts.ts
-function helperOf(text, name) {
+function helperOf(text, name, title = "") {
   const key = `editor.${name}_helper`;
   const helper = text(key);
-  return helper === key ? void 0 : helper;
+  return helper === key ? void 0 : helper.replace("{title}", () => title);
 }
 function dropdown(name, values, text) {
   return {
@@ -854,18 +801,6 @@ function dropdown(name, values, text) {
 }
 function layoutField(layouts, text) {
   return dropdown("layout", layouts, text);
-}
-function interactionsSection() {
-  return {
-    type: "expandable",
-    name: "interactions",
-    flatten: true,
-    schema: [
-      { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
-      { name: "hold_action", selector: { ui_action: { default_action: "none" } } },
-      { name: "double_tap_action", selector: { ui_action: { default_action: "none" } } }
-    ]
-  };
 }
 function shownField(offered, label) {
   return {
@@ -1148,15 +1083,29 @@ function deviceName(hass, state) {
   if (hass.formatEntityName && hass.entities?.[state.entity_id]?.device_id) return hass.formatEntityName(state, [{ type: "device" }]);
   return String(state.attributes.friendly_name ?? state.entity_id);
 }
+var deviceSensors = /* @__PURE__ */ new WeakMap();
+function sensorsByDevice(entities) {
+  let devices = deviceSensors.get(entities);
+  if (!devices) {
+    devices = /* @__PURE__ */ new Map();
+    for (const entry of Object.values(entities)) {
+      if (!entry?.device_id || !entry.entity_id.startsWith("sensor.")) continue;
+      const sensors = devices.get(entry.device_id);
+      if (sensors) sensors.push(entry.entity_id);
+      else devices.set(entry.device_id, [entry.entity_id]);
+    }
+    deviceSensors.set(entities, devices);
+  }
+  return devices;
+}
 function batteryOf(hass, entity) {
   const device = hass.entities?.[entity]?.device_id;
   if (!device || !hass.entities) return void 0;
-  for (const entry of Object.values(hass.entities)) {
-    if (entry?.device_id !== device || !entry.entity_id.startsWith("sensor.")) continue;
-    const state = hass.states[entry.entity_id];
+  for (const sensor of sensorsByDevice(hass.entities).get(device) ?? []) {
+    const state = hass.states[sensor];
     if (state?.attributes.device_class !== "battery") continue;
     const level = numberOf(state);
-    if (level !== null) return { entity: entry.entity_id, level };
+    if (level !== null) return { entity: sensor, level };
   }
   return void 0;
 }
@@ -1346,7 +1295,7 @@ var en_default = {
     title: "Climate",
     invalid_configuration: "Invalid configuration",
     invalid_height: "Invalid height. It must be a number of pixels, at least {min}.",
-    no_items: "No sensors yet. Add them in the card's settings.",
+    no_items: "Add the sensors in the card's settings",
     unavailable: "Unavailable",
     summary_outside_one: "{count} outside the comfort range",
     summary_outside_other: "{count} outside the comfort range",
@@ -1361,6 +1310,7 @@ var en_default = {
     trend_flat: "Steady",
     removed_options: "These options are no longer in use, {options}. Remove them.",
     invalid_layout: "Invalid layout. It must be rows, tiles, compact or line.",
+    invalid_icon_color: "Invalid icon_color. It must be true or false.",
     invalid_chart_rows: "Invalid chart_rows. It must be 0.5, 1, 2 or 3.",
     invalid_rows: "Invalid rows. It must be a whole number of at least {min}.",
     missing: "Sensor not found",
@@ -1417,6 +1367,8 @@ var en_default = {
     humidity_min: "Lowest comfortable humidity",
     humidity_max: "Highest comfortable humidity",
     icon: "Icon",
+    icon_helper: "Left empty, no icon is shown",
+    icon_color: "Colour the icon by state",
     layout_line: "Line",
     chart_rows: "Height of the graph, in rows",
     chart_rows_0_5: "Half a row, without a scale",
@@ -1430,11 +1382,7 @@ var en_default = {
     part_thermostat: "Thermostat",
     part_battery: "Low battery warning",
     part_graph: "Graph of the last 24 hours",
-    part_humidity_graph: "Humidity in the graph",
-    interactions: "Interactions",
-    tap_action: "Tap",
-    hold_action: "Hold",
-    double_tap_action: "Double tap"
+    part_humidity_graph: "Humidity in the graph"
   }
 };
 
@@ -1446,7 +1394,7 @@ var fi_default = {
     title: "Olosuhteet",
     invalid_configuration: "Virheelliset asetukset",
     invalid_height: "Virheellinen height. Sen on oltava luku pikselein\xE4, v\xE4hint\xE4\xE4n {min}.",
-    no_items: "Ei viel\xE4 antureita. Lis\xE4\xE4 ne kortin asetuksista.",
+    no_items: "Lis\xE4\xE4 anturit kortin asetuksista",
     unavailable: "Ei saatavilla",
     summary_outside_one: "{count} kohde mukavuusalueen ulkopuolella",
     summary_outside_other: "{count} kohdetta mukavuusalueen ulkopuolella",
@@ -1461,6 +1409,7 @@ var fi_default = {
     trend_flat: "Tasainen",
     removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne.",
     invalid_layout: "Virheellinen layout. Sen on oltava rows, tiles, compact tai line.",
+    invalid_icon_color: "Virheellinen icon_color. Sen on oltava true tai false.",
     invalid_chart_rows: "Virheellinen chart_rows. Sen on oltava 0.5, 1, 2 tai 3.",
     invalid_rows: "Virheellinen rows. Sen on oltava kokonaisluku, v\xE4hint\xE4\xE4n {min}.",
     missing: "Anturia ei l\xF6ydy",
@@ -1517,6 +1466,8 @@ var fi_default = {
     humidity_min: "Alin mukava kosteus",
     humidity_max: "Ylin mukava kosteus",
     icon: "Kuvake",
+    icon_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 kuvaketta ei n\xE4ytet\xE4",
+    icon_color: "V\xE4rit\xE4 kuvake tilan mukaan",
     layout_line: "Rivi",
     chart_rows: "Kuvaajan korkeus rivein\xE4",
     chart_rows_0_5: "Puoli rivi\xE4, ilman asteikkoa",
@@ -1530,11 +1481,7 @@ var fi_default = {
     part_thermostat: "Termostaatti",
     part_battery: "Paristovaroitus",
     part_graph: "Viimeisen 24 tunnin kuvaaja",
-    part_humidity_graph: "Kosteus kuvaajassa",
-    interactions: "Toiminnot",
-    tap_action: "Napautus",
-    hold_action: "Pitk\xE4 painallus",
-    double_tap_action: "Kaksoisnapautus"
+    part_humidity_graph: "Kosteus kuvaajassa"
   }
 };
 
@@ -1572,6 +1519,102 @@ function browserLanguage() {
   return document.documentElement.lang || navigator.language || "en";
 }
 
+// src/list-size.ts
+var ROW_PX = 56;
+var ROW_GAP_PX = 8;
+var REMOVED_OPTIONS = ["height_mode", "max_height", "row_step", "scroll_indicator"];
+function removedOptions(config) {
+  return REMOVED_OPTIONS.filter((name) => name in config);
+}
+function rowsHeight(rows) {
+  return rows * (ROW_PX + ROW_GAP_PX) - ROW_GAP_PX;
+}
+function rowsOf(height) {
+  return Math.max(1, Math.ceil((height + ROW_GAP_PX) / (ROW_PX + ROW_GAP_PX)));
+}
+function validRows(config, minRows2) {
+  const rows = config.rows;
+  return rows === void 0 || rows === null || Number.isInteger(rows) && rows >= minRows2;
+}
+function validHeight(config, minRows2) {
+  const height = config.height;
+  return height === void 0 || height === null || typeof height === "number" && height >= rowsHeight(minRows2);
+}
+function layoutRows(config) {
+  return config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
+}
+function wholeRows(height) {
+  return rowsHeight(rowsOf(height));
+}
+function ownHeight(config) {
+  if (typeof config.rows === "number") {
+    return rowsHeight(config.rows);
+  }
+  return typeof config.height === "number" ? config.height : void 0;
+}
+function gridRows(config) {
+  const height = ownHeight(config);
+  return height === void 0 ? void 0 : rowsOf(height);
+}
+function heightStyle(config, layout) {
+  if (layout === "grid" && typeof layoutRows(config) === "number") {
+    return "height: 100%";
+  }
+  const height = ownHeight(config);
+  return height === void 0 ? "" : `height: ${height}px`;
+}
+
+// src/size.ts
+var CHART_PX = { 0.5: 28, 1: 56, 2: 120, 3: 184 };
+var FRAME_PX = 34;
+var HEADER_PX = 40;
+var ROW_PX2 = 46;
+var CHIP_PX = 62;
+var TILE_PX = { padding: 8, name: 16, temperature: 32, humidity: 18, detail: 15, curveGap: 7 };
+var blank = (text) => !text.trim();
+function chartRowsOf(config) {
+  return config.chart_rows ?? DEFAULT_CHART_ROWS;
+}
+function iconOf(config) {
+  return config.icon ?? DEFAULT_ICON;
+}
+function hasHeader(config) {
+  const counts = config.comfort !== false && config.summary !== false && (config.items ?? []).some((item) => item.comfort !== "none");
+  return config.title == null || !blank(config.title) || iconOf(config) !== "" || counts;
+}
+function tileHeight(config) {
+  const items = config.items ?? [];
+  const named = !items.length || items.some((item) => !item.name || !blank(item.name));
+  const thermostat = config.thermostat !== false && items.some((item) => item.climate);
+  return TILE_PX.padding + (named ? TILE_PX.name : 0) + TILE_PX.temperature + (items.some((item) => item.humidity) ? TILE_PX.humidity : 0) + (Number(config.min_max !== false) + Number(thermostat)) * TILE_PX.detail + (config.graph !== false ? TILE_PX.curveGap + CHART_PX[chartRowsOf(config)] : TILE_PX.padding);
+}
+function minRows(config) {
+  const layout = config.layout ?? "rows";
+  if (layout === "line") return 1;
+  const item = layout === "rows" ? ROW_PX2 : layout === "compact" ? CHIP_PX : tileHeight(config);
+  return Math.ceil((FRAME_PX + (hasHeader(config) ? HEADER_PX : 0) + item + 8) / 64);
+}
+function gridOptions(config) {
+  const layout = config.layout ?? "rows";
+  if (layout === "line") return { columns: 12, min_columns: 6, max_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
+  const rows = gridRows(config);
+  return {
+    columns: 12,
+    min_columns: layout === "rows" ? 12 : 6,
+    max_columns: 12,
+    min_rows: minRows(config),
+    ...rows === void 0 ? {} : { rows }
+  };
+}
+var SQUEEZE_PX = { rows: 6, compact: 4, tiles: 4 };
+var SLACK_PX = 0.01;
+function lineShare(spare, lines, layout) {
+  if (!lines || Math.abs(spare) <= SLACK_PX) return 0;
+  if (spare > 0) return Math.floor(spare / lines * 32) / 32;
+  const share = Math.ceil(-spare / lines * 32) / 32;
+  return share <= SQUEEZE_PX[layout] ? -share : 0;
+}
+
 // src/editor.ts
 var TEMPERATURE = { domain: "sensor", device_class: "temperature" };
 var HUMIDITY = { domain: "sensor", device_class: "humidity" };
@@ -1596,8 +1639,13 @@ function itemSchema(item, unit, text) {
     ...item.comfort === "own" ? bounds2(unit) : []
   ];
 }
-function topSchema(text) {
-  return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
+function topSchema(config, text) {
+  return [
+    layoutField(LAYOUTS, text),
+    { name: "title", selector: { text: {} } },
+    { name: "icon", selector: { icon: {} } },
+    ...iconOf(config) ? [{ name: "icon_color", selector: { boolean: {} } }] : []
+  ];
 }
 function restSchema(config, unit, text) {
   const parts = partsOf(config);
@@ -1628,8 +1676,7 @@ function restSchema(config, unit, text) {
       name: "comfort_section",
       flatten: true,
       schema: [{ name: "comfort", selector: { boolean: {} } }, ...config.comfort !== false ? bounds2(unit) : []]
-    },
-    interactionsSection()
+    }
   ];
 }
 var ClimateOverviewCardEditor = class extends i4 {
@@ -1665,7 +1712,7 @@ var ClimateOverviewCardEditor = class extends i4 {
                 .computeHelper=${(entry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
             ></ha-form>`;
-    return b2`${form(topSchema(this.text))} ${this.items()} ${form(restSchema(this.config, unit, this.text))}`;
+    return b2`${form(topSchema(this.config, this.text))} ${this.items()} ${form(restSchema(this.config, unit, this.text))}`;
   }
   /** The items in their order, each opening its own settings under it, with buttons to move and remove it. */
   items() {
@@ -1769,7 +1816,7 @@ var ClimateOverviewCardEditor = class extends i4 {
     this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this.config }, bubbles: true, composed: true }));
   }
   helper(name) {
-    return helperOf(this.text, name)?.replace("{title}", this.text("common.title"));
+    return helperOf(this.text, name, this.text("common.title"));
   }
   language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
@@ -1858,10 +1905,10 @@ function markFade(part) {
 }
 var onScroll = (event) => markFade(event.currentTarget);
 var ScrollFade = class {
-  constructor(host, parts, indicator) {
+  constructor(host, parts, hidesBar = () => false) {
     this.host = host;
     this.parts = parts;
-    this.indicator = indicator;
+    this.hidesBar = hidesBar;
     /** Each followed part with the children whose size it watches. */
     this.followed = /* @__PURE__ */ new Map();
     this.resized = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver((entries) => {
@@ -1890,8 +1937,8 @@ var ScrollFade = class {
     }
   }
   follow() {
-    const indicator = this.indicator();
-    const now = new Set(indicator === "scrollbar" ? [] : this.parts());
+    const hidesBar = this.hidesBar();
+    const now = new Set(this.parts());
     for (const part of [...this.followed.keys()]) {
       if (!now.has(part)) {
         this.forget(part);
@@ -1903,7 +1950,7 @@ var ScrollFade = class {
         this.resized?.observe(part);
       }
       part.classList.add("fades");
-      part.classList.toggle("scroll-hidden", indicator === "fade");
+      part.classList.toggle("scroll-hidden", hidesBar);
       const before = this.followed.get(part) ?? [];
       const children = [...part.children];
       before.filter((child) => !children.includes(child)).forEach((child) => this.resized?.unobserve(child));
@@ -1920,51 +1967,6 @@ var ScrollFade = class {
     part.classList.remove("fades", "fade-top", "fade-bottom", "scroll-hidden");
   }
 };
-
-// src/list-size.ts
-var ROW_PX = 56;
-var ROW_GAP_PX = 8;
-var REMOVED_OPTIONS = ["height_mode", "max_height", "row_step", "scroll_indicator"];
-function removedOptions(config) {
-  return REMOVED_OPTIONS.filter((name) => name in config);
-}
-function rowsHeight(rows) {
-  return rows * (ROW_PX + ROW_GAP_PX) - ROW_GAP_PX;
-}
-function rowsOf(height) {
-  return Math.max(1, Math.ceil((height + ROW_GAP_PX) / (ROW_PX + ROW_GAP_PX)));
-}
-function validRows(config, minRows2) {
-  const rows = config.rows;
-  return rows === void 0 || rows === null || Number.isInteger(rows) && rows >= minRows2;
-}
-function validHeight(config, minRows2) {
-  const height = config.height;
-  return height === void 0 || height === null || typeof height === "number" && height >= rowsHeight(minRows2);
-}
-function layoutRows(config) {
-  return config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-}
-function wholeRows(height) {
-  return rowsHeight(rowsOf(height));
-}
-function ownHeight(config) {
-  if (typeof config.rows === "number") {
-    return rowsHeight(config.rows);
-  }
-  return typeof config.height === "number" ? config.height : void 0;
-}
-function gridRows(config) {
-  const height = ownHeight(config);
-  return height === void 0 ? void 0 : rowsOf(height);
-}
-function heightStyle(config, layout) {
-  if (layout === "grid" && typeof layoutRows(config) === "number") {
-    return "height: 100%";
-  }
-  const height = ownHeight(config);
-  return height === void 0 ? "" : `height: ${height}px`;
-}
 
 // src/look.ts
 var lookHeader = /* @__PURE__ */ (() => i`
@@ -2028,7 +2030,7 @@ var lookScroll = /* @__PURE__ */ (() => i`
         overflow-y: auto;
         scrollbar-gutter: stable;
         scrollbar-color: auto;
-        --look-before-bar: max(6px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+        --look-before-bar: max(4px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
         margin-inline-end: calc(-1 * (var(--look-before-bar) + var(--look-bar, 0px)));
         padding-inline-end: var(--look-before-bar);
     }
@@ -2160,10 +2162,10 @@ var lookLine = /* @__PURE__ */ (() => i`
         pointer-events: none;
     }
 `)();
-var SLACK_PX = 0.01;
+var SLACK_PX2 = 0.01;
 var LABEL_ROOM_PX = 24;
 function measureLine(root, drawn) {
-  const cut = (part) => !!part && part.scrollWidth > part.clientWidth + SLACK_PX;
+  const cut = (part) => !!part && part.scrollWidth > part.clientWidth + SLACK_PX2;
   const empty2 = (part) => !part || !part.textContent?.trim() && !part.childElementCount;
   const main = root.querySelector(".look-line-main");
   const text = root.querySelector(".look-line-label");
@@ -2253,6 +2255,205 @@ var lookTip = /* @__PURE__ */ (() => i`
         display: none;
     }
 `)();
+var PROBLEM_ICONS = {
+  /** Nothing has been chosen in the card's settings yet. */
+  setup: "mdi:cog-outline",
+  /** What is chosen doesn't exist, or the card can't draw it. */
+  missing: "mdi:help-circle-outline",
+  /** It exists, but has no data right now. */
+  unavailable: "mdi:cloud-off-outline"
+};
+var IDS_GAP_PX = 6;
+var IDS_EDGE_PX = 8;
+var lookMessage = /* @__PURE__ */ (() => i`
+    .look-message {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+    }
+
+    .look-message > ha-icon {
+        flex: none;
+        display: flex;
+    }
+
+    .look-message-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .look-header + .look-message:not(.look-middle) {
+        margin-top: 8px;
+    }
+
+    .look-message.look-middle {
+        flex: 1 1 auto;
+        box-sizing: border-box;
+        justify-content: center;
+        text-align: center;
+    }
+
+    .look-message.look-middle:not(.look-beside) {
+        flex-direction: column;
+        gap: 6px;
+        --mdc-icon-size: 24px;
+    }
+
+    .look-plot > .look-message.look-middle {
+        position: absolute;
+        inset: 0;
+        padding: 0 12px;
+    }
+
+    /* Beside its icon the text has one line, and the button after it stays whole. */
+    .look-message.look-beside .look-message-text {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .look-message.look-beside .look-message-words {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* A 24 px target that leaves the line 18 px high. */
+    .look-ids-button {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        margin: -3px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        vertical-align: middle;
+        line-height: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-ids-button ha-icon {
+        display: flex;
+    }
+
+    .look-ids-button.look-pinned {
+        background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+    }
+
+    .look-ids-button:focus-visible {
+        outline: 2px solid var(--primary-color);
+    }
+
+    @media (hover: hover) {
+        .look-ids-button:hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+        }
+    }
+
+    /* The tooltip's box, in the top layer, where no card clips it. */
+    .look-ids {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        text-align: start;
+        overflow-wrap: anywhere;
+        user-select: text;
+    }
+`)();
+var shownIds;
+function hideIds() {
+  shownIds?.togglePopover(false);
+}
+function showIds(button) {
+  const popup = button.nextElementSibling;
+  popup.togglePopover(true);
+  const at = button.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = popup;
+  const left = Math.min(at.left + at.width / 2 - width / 2, window.innerWidth - width - IDS_EDGE_PX);
+  const above = at.top - IDS_GAP_PX - height;
+  popup.style.left = `${Math.max(left, IDS_EDGE_PX)}px`;
+  popup.style.top = `${above >= IDS_EDGE_PX ? above : at.bottom + IDS_GAP_PX}px`;
+  shownIds = popup;
+  window.addEventListener("scroll", hideIds, true);
+}
+function enterIds(event) {
+  const button = event.currentTarget;
+  button.popoverTargetElement = button.nextElementSibling;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) showIds(button);
+}
+function leaveIds(event) {
+  const button = event.currentTarget;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) {
+    button.nextElementSibling.togglePopover(false);
+  }
+}
+function pinIds(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const button = event.currentTarget;
+  if (button.classList.toggle("look-pinned")) showIds(button);
+  else button.nextElementSibling.togglePopover(false);
+}
+function closingIds(event) {
+  if (event.newState !== "closed") return;
+  const popup = event.currentTarget;
+  popup.previousElementSibling?.classList.remove("look-pinned");
+  if (shownIds === popup) {
+    shownIds = void 0;
+    window.removeEventListener("scroll", hideIds, true);
+  }
+}
+function idsInfo(ids) {
+  return b2`<button
+            class="look-ids-button"
+            type="button"
+            aria-label=${ids.join(", ")}
+            @pointerenter=${enterIds}
+            @pointerleave=${leaveIds}
+            @click=${pinIds}
+        >
+            <ha-icon icon="mdi:information-outline"></ha-icon>
+        </button>
+        <div class="look-ids" popover="auto" @beforetoggle=${closingIds} @click=${(event) => event.stopPropagation()}>
+            ${ids.map((id) => b2`<div>${id}</div>`)}
+        </div>`;
+}
+function message(classes, icon, text, ids) {
+  return b2`<div class="look-message ${classes}">
+        <ha-icon icon=${icon}></ha-icon>
+        <div class="look-message-text">
+            <span class="look-message-words" title=${classes.includes("look-beside") ? text : A}>${text}</span>
+            ${ids.length ? idsInfo(ids) : A}
+        </div>
+    </div>`;
+}
+function problem(kind, text, { ids = [], beside = false } = {}) {
+  return message(beside ? "look-middle look-beside" : "look-middle", PROBLEM_ICONS[kind], text, ids);
+}
 var DIALOG_MIN_PX = 320;
 var DIALOG_EDGE_PX = 8;
 var lookDialog = /* @__PURE__ */ (() => i`
@@ -2262,6 +2463,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
         margin: 0;
         box-sizing: border-box;
         flex-direction: column;
+        /* The browser's own limit leaves a dialog narrower than its card in a narrow window. */
+        max-width: none;
         max-height: min(70vh, 480px);
         border: 1px solid var(--ha-card-border-color, var(--divider-color, #e0e0e0));
         border-radius: var(--ha-card-border-radius, 12px);
@@ -2284,6 +2487,31 @@ var lookDialog = /* @__PURE__ */ (() => i`
         background: rgba(0, 0, 0, 0.2);
     }
 
+    /* A dialog over a whole card dims that card alone. The backdrop stays, clear, as it takes the clicks beside it. */
+    .look-dims {
+        position: relative;
+    }
+
+    .look-dims dialog::backdrop {
+        background: none;
+    }
+
+    .look-dims:has(dialog:modal)::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+        border-radius: inherit;
+        background: rgba(0, 0, 0, 0.6);
+        animation: look-dim-in var(--ha-animation-duration-normal, 250ms) ease;
+    }
+
+    @keyframes look-dim-in {
+        from {
+            opacity: 0;
+        }
+    }
+
     @keyframes look-dialog-in {
         from {
             opacity: 0;
@@ -2292,7 +2520,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .look-dialog {
+        .look-dialog,
+        .look-dims:has(dialog:modal)::after {
             animation: none;
         }
     }
@@ -2307,54 +2536,6 @@ function placeDialog(dialog, line) {
   dialog.style.top = `${Math.max(top, DIALOG_EDGE_PX)}px`;
 }
 
-// src/size.ts
-var CHART_PX = { 0.5: 28, 1: 56, 2: 120, 3: 184 };
-var FRAME_PX = 34;
-var HEADER_PX = 40;
-var ROW_PX2 = 46;
-var CHIP_PX = 62;
-var TILE_PX = { padding: 8, name: 16, temperature: 32, humidity: 18, detail: 15, curveGap: 7 };
-var blank = (text) => !text.trim();
-function chartRowsOf(config) {
-  return config.chart_rows ?? DEFAULT_CHART_ROWS;
-}
-function hasHeader(config) {
-  const counts = config.comfort !== false && config.summary !== false && (config.items ?? []).some((item) => item.comfort !== "none");
-  return config.title == null || !blank(config.title) || Boolean(config.icon) || counts;
-}
-function tileHeight(config) {
-  const items = config.items ?? [];
-  const named = !items.length || items.some((item) => !item.name || !blank(item.name));
-  const thermostat = config.thermostat !== false && items.some((item) => item.climate);
-  return TILE_PX.padding + (named ? TILE_PX.name : 0) + TILE_PX.temperature + (items.some((item) => item.humidity) ? TILE_PX.humidity : 0) + (Number(config.min_max !== false) + Number(thermostat)) * TILE_PX.detail + (config.graph !== false ? TILE_PX.curveGap + CHART_PX[chartRowsOf(config)] : TILE_PX.padding);
-}
-function minRows(config) {
-  const layout = config.layout ?? "rows";
-  if (layout === "line") return 1;
-  const item = layout === "rows" ? ROW_PX2 : layout === "compact" ? CHIP_PX : tileHeight(config);
-  return Math.ceil((FRAME_PX + (hasHeader(config) ? HEADER_PX : 0) + item + 8) / 64);
-}
-function gridOptions(config) {
-  const layout = config.layout ?? "rows";
-  if (layout === "line") return { columns: 12, min_columns: 6, max_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
-  const rows = gridRows(config);
-  return {
-    columns: 12,
-    min_columns: layout === "rows" ? 12 : 6,
-    max_columns: 12,
-    min_rows: minRows(config),
-    ...rows === void 0 ? {} : { rows }
-  };
-}
-var SQUEEZE_PX = { rows: 6, compact: 4, tiles: 4 };
-var SLACK_PX2 = 0.01;
-function lineShare(spare, lines, layout) {
-  if (!lines || Math.abs(spare) <= SLACK_PX2) return 0;
-  if (spare > 0) return Math.floor(spare / lines * 32) / 32;
-  const share = Math.ceil(-spare / lines * 32) / 32;
-  return share <= SQUEEZE_PX[layout] ? -share : 0;
-}
-
 // src/styles.ts
 var styles = [
   lookHeader,
@@ -2362,6 +2543,7 @@ var styles = [
   lookPlot,
   lookTip,
   lookLine,
+  lookMessage,
   lookDialog,
   fadeStyles,
   i`
@@ -2423,6 +2605,10 @@ var styles = [
             --mdc-icon-size: 20px;
         }
 
+        .look-message ha-icon {
+            --mdc-icon-size: inherit;
+        }
+
         .pill {
             flex: none;
             padding: 0 8px;
@@ -2432,6 +2618,14 @@ var styles = [
             white-space: nowrap;
             color: var(--co-state);
             background: color-mix(in srgb, var(--co-state) 15%, transparent);
+        }
+
+        /* A tick, as high as the words it stands for. */
+        .pill ha-icon {
+            --mdc-icon-size: 14px;
+            display: flex;
+            height: 18px;
+            align-items: center;
         }
 
         .pill.off {
@@ -2481,10 +2675,12 @@ var styles = [
             white-space: nowrap;
         }
 
-        .empty {
-            font-size: 13px;
-            line-height: 20px;
-            color: var(--secondary-text-color);
+        /* With no items, the text that says so is in the middle of what the header leaves. */
+        .list.empty {
+            flex: 1 1 auto;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
         }
 
         /* ---- An item ---- */
@@ -2496,7 +2692,7 @@ var styles = [
             min-width: 0;
         }
 
-        .item.taps {
+        .item.opens {
             cursor: pointer;
         }
 
@@ -2635,6 +2831,11 @@ var styles = [
             text-overflow: ellipsis;
         }
 
+        /* Its target is taller than the line, and takes no height of its own. */
+        .sub .look-ids-button {
+            margin-block: -5px;
+        }
+
         /* ---- The curves ---- */
 
         .curve {
@@ -2749,7 +2950,7 @@ var styles = [
             min-width: 0;
         }
 
-        .groups.rows :is(.group, .empty) {
+        .groups.rows .group {
             grid-column: 1 / -1;
         }
 
@@ -3038,6 +3239,9 @@ var styles = [
 
         .look-line {
             border-radius: var(--ha-card-border-radius, 12px);
+        }
+
+        .look-line[role="button"] {
             cursor: pointer;
         }
 
@@ -3118,6 +3322,12 @@ var styles = [
             --mdc-icon-size: 13px;
         }
 
+        .pop-id {
+            color: var(--secondary-text-color);
+            overflow-wrap: anywhere;
+            user-select: text;
+        }
+
         .pop-name ha-icon {
             --mdc-icon-size: 13px;
         }
@@ -3125,8 +3335,6 @@ var styles = [
         .look-dialog {
             padding: 0;
             overflow: hidden;
-            /* The browser's own limit leaves it narrower than its card in a narrow window. */
-            max-width: none;
         }
 
         /* In the dialog the card shrinks to the dialog's height, and its list scrolls, never the dialog. It draws no frame of
@@ -3148,11 +3356,11 @@ var styles = [
         /* ---- Hover ---- */
 
         @media (hover: hover) {
-            .item.taps:hover:not(:has(.part:hover)) .cover {
+            .item.opens:hover:not(:has(.part:hover)) .cover {
                 background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
             }
 
-            .item.taps:is(.warm, .cold, .humid):hover:not(:has(.part:hover)) .cover {
+            .item.opens:is(.warm, .cold, .humid):hover:not(:has(.part:hover)) .cover {
                 background: color-mix(in srgb, var(--co-status) 24%, transparent);
             }
 
@@ -3160,7 +3368,7 @@ var styles = [
                 color: var(--primary-text-color);
             }
 
-            .look-line:hover:not(:has(.look-rest-long:hover, .look-rest-short:hover)) {
+            .look-line[role="button"]:hover:not(:has(.look-rest-long:hover, .look-rest-short:hover)) {
                 background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
             }
         }
@@ -3185,6 +3393,7 @@ registry.customCards.push({
 });
 var HOUR_MS2 = 36e5;
 var NARROW_PX = 400;
+var TIGHT_PX = 300;
 var INLINE_GAP_PX = 12;
 var INLINE_SPARE_PX = 24;
 var POP_GAP_PX = 6;
@@ -3202,6 +3411,7 @@ var MODE_ICONS = {
   fan_only: "mdi:fan",
   off: "mdi:power"
 };
+var MISSING_ICON = "mdi:help-circle-outline";
 var px = (value) => parseFloat(value) || 0;
 function drawnScale(element) {
   const layout = px(getComputedStyle(element).width) || element.offsetWidth;
@@ -3213,6 +3423,7 @@ var ClimateOverviewCard = class extends i4 {
     this.series = /* @__PURE__ */ new Map();
     this.statistics = /* @__PURE__ */ new Map();
     this.narrow = false;
+    this.tight = false;
     this.filled = 0;
     this.share = 0;
     this.inline = false;
@@ -3222,10 +3433,8 @@ var ClimateOverviewCard = class extends i4 {
     this.fetchedAt = 0;
     this.fetching = false;
     this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measure());
-    this.gestures = /* @__PURE__ */ new Map();
     this.items = [];
     this.watched = [];
-    this.keepFromItem = (event) => event.stopPropagation();
     this.popClick = (event) => {
       event.stopPropagation();
       if (this.pop === "pinned") {
@@ -3294,18 +3503,14 @@ var ClimateOverviewCard = class extends i4 {
     this.hideTip = () => {
       for (const part of this.renderRoot.querySelectorAll("ha-card > .look-tip, ha-card > .marker")) part.hidden = true;
     };
-    new ScrollFade(
-      this,
-      () => this.scrolls() ? this.renderRoot.querySelectorAll(".list") : [],
-      () => "both"
-    );
+    new ScrollFade(this, () => this.scrolls() ? this.renderRoot.querySelectorAll(".list") : []);
   }
   static getConfigElement() {
     return document.createElement("climate-overview-card-editor");
   }
   /** Every area's sensors, so the card shows something from the card picker. */
   static getStubConfig(hass) {
-    return { icon: "mdi:home-thermometer-outline", items: hass ? itemsFromAreas(hass) : [] };
+    return { items: hass ? itemsFromAreas(hass) : [] };
   }
   setConfig(config) {
     const fail = (key, values = {}) => {
@@ -3317,8 +3522,10 @@ var ClimateOverviewCard = class extends i4 {
     )) {
       fail("invalid_configuration");
     }
+    if (config.title != null) config = { ...config, title: String(config.title) };
     const removed = removedOptions(config);
     if (removed.length) fail("removed_options", { options: removed.join(", ") });
+    if (config.icon_color != null && typeof config.icon_color !== "boolean") fail("invalid_icon_color");
     if (config.layout != null && !LAYOUTS.includes(config.layout)) fail("invalid_layout");
     if (config.chart_rows != null && !CHART_ROWS.includes(config.chart_rows)) fail("invalid_chart_rows");
     const least = minRows(config);
@@ -3362,8 +3569,6 @@ var ClimateOverviewCard = class extends i4 {
     super.disconnectedCallback();
     window.clearInterval(this.timer);
     this.resizes?.disconnect();
-    for (const gestures of this.gestures.values()) gestures.dispose();
-    this.gestures.clear();
     this.closePop();
     this.renderRoot.querySelector(".look-dialog")?.close();
     this.stopFollowing();
@@ -3452,8 +3657,10 @@ var ClimateOverviewCard = class extends i4 {
     const card = this.renderRoot.querySelector("ha-card");
     if (!card?.offsetWidth) return;
     const narrow = card.offsetWidth < NARROW_PX;
-    if (narrow !== this.narrow) {
+    const tight = card.offsetWidth < TIGHT_PX;
+    if (narrow !== this.narrow || tight !== this.tight) {
       this.narrow = narrow;
+      this.tight = tight;
       return;
     }
     if (this.isLine()) {
@@ -3500,12 +3707,12 @@ var ClimateOverviewCard = class extends i4 {
     const before = (list.getBoundingClientRect().top - top) / scale;
     const lines = this.lineCount(card);
     const content = before + inside.height / scale + px(style.paddingBottom) + px(style.borderBottomWidth) - this.share * lines;
-    let filled = held ? 0 : wholeRows(content - SLACK_PX2);
+    let filled = held ? 0 : wholeRows(content - SLACK_PX);
     const fewer = filled - 64;
     if (fewer >= rowsHeight(minRows(this.config)) && lineShare(fewer - content, lines, layout) < 0) filled = fewer;
     const share = lineShare((held ? px(style.height) : filled) - content, lines, layout);
     if (filled !== this.filled) this.filled = filled;
-    if (Math.abs(share - this.share) > SLACK_PX2) this.share = share;
+    if (Math.abs(share - this.share) > SLACK_PX) this.share = share;
   }
   /**
    * Whether every tile's temperature and details, laid end to end with their gaps, fit its width with room to spare.
@@ -3548,9 +3755,9 @@ var ClimateOverviewCard = class extends i4 {
     const classes = [this.scrolls() ? "scrolls" : "follows", this.narrow && "narrow", this.inline && "inline"].filter(Boolean).join(" ");
     const now = Date.now();
     return b2`<ha-card class=${classes} style=${style}>
-            ${hasHeader(this.config) ? this.header() : A}
-            <div class="list look-scroll">
-                <div class="groups ${layout === "rows" ? this.rowColumns() : ""}">
+            ${this.header()}
+            <div class="list look-scroll ${this.items.length ? "" : "empty"}">
+                <div class="groups ${layout === "rows" && this.items.length ? this.rowColumns() : ""}">
                     ${this.items.length ? groupsOf(this.items).map(
       (group) => b2`<div class=${group.name ? "panel" : ""}>
                                           ${group.name ? b2`<div class="group">${group.name}</div>` : A}
@@ -3562,7 +3769,7 @@ var ClimateOverviewCard = class extends i4 {
       )}
                                           </div>
                                       </div>`
-    ) : b2`<div class="empty">${this.text("common.no_items")}</div>`}
+    ) : problem("setup", this.text("common.no_items"))}
                 </div>
             </div>
             <div class="marker" hidden></div>
@@ -3574,9 +3781,9 @@ var ClimateOverviewCard = class extends i4 {
     if (layout !== "tiles" || columns == null || columns === "auto") return "";
     return `grid-template-columns: repeat(${columns}, minmax(0, 1fr))`;
   }
-  /** How many items are outside their range, in a few words and in full, or nothing when none is held to a range. */
+  /** How many items are outside their range, in a few words and in full, or nothing when none with a reading is held to one. */
   summary() {
-    if (!this.items.some((item) => item.range)) return void 0;
+    if (!this.items.some((item) => item.range && (item.temperature !== null || item.humidity !== null))) return void 0;
     const count = this.items.filter(outside).length;
     if (!count) return { count, short: this.text("common.inside"), full: this.text("common.summary_ok") };
     const form = new Intl.PluralRules(this.language()).select(count) === "one" ? "one" : "other";
@@ -3586,37 +3793,44 @@ var ClimateOverviewCard = class extends i4 {
       full: this.format(this.text(`common.summary_outside_${form}`), { count })
     };
   }
+  /** The card's icon, in the colour of its state unless the user has turned that off, or nothing for an emptied icon. */
+  disc(summary) {
+    const icon = iconOf(this.config);
+    if (!icon) return A;
+    const coloured = summary && this.config.icon_color !== false;
+    const tone = coloured ? `--look-state: var(${summary.count ? "--co-humid" : "--co-ok"})` : A;
+    return b2`<span class="look-disc" style=${tone} title=${summary?.full ?? A}><ha-icon icon=${icon}></ha-icon></span>`;
+  }
+  /** The icon, the title and the count, or nothing when there is none of them, as with a count alone and no readings. */
   header() {
-    const { icon, summary: counted } = this.config;
+    const summary = this.summary();
+    const counted = summary && this.config.summary !== false;
     const title = this.shownTitle();
-    const summary = counted !== false ? this.summary() : void 0;
+    if (!title && !counted && !iconOf(this.config)) return A;
     return b2`<div class="look-header">
-            ${icon ? b2`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : A}
+            ${this.disc(summary)}
             <span class="look-title">${title}</span>
-            ${summary ? b2`<span class="pill ${summary.count ? "off" : "ok"}" title=${summary.full}>${summary.short}</span>` : A}
+            ${counted ? this.countPill(summary) : A}
         </div>`;
+  }
+  /** The count of items outside their range. Where the words would leave the title no room, the number or a tick alone. */
+  countPill({ count, short, full }) {
+    const words = this.tight ? count ? String(count) : b2`<ha-icon icon="mdi:check"></ha-icon>` : short;
+    return b2`<span class="pill ${count ? "off" : "ok"}" role="img" title=${full} aria-label=${full}>${words}</span>`;
   }
   // ---- The items ----
   item(item, layout, now) {
-    const config = this.config;
     const status = item.status.temperature ?? (item.status.humidity ? "humid" : "");
-    const tappable = !item.missing && isTappable(config);
+    const opens = !item.missing;
     const reading = item.temperature === null ? this.text("common.unavailable") : this.temperature(item);
     const label = `${item.name} ${item.missing ? this.text("common.missing") : reading}`;
-    const gestures = this.gesturesFor(item.entity);
     return b2`<div
-            class="item ${this.kindOf(layout)} ${status} ${tappable ? "taps" : ""}"
-            @pointerdown=${(event) => tappable && gestures.pointerDown(event)}
-            @pointerup=${() => gestures.pointerUp()}
-            @pointercancel=${() => gestures.pointerUp()}
-            @pointerleave=${() => {
-      gestures.pointerUp();
-      this.hideTip();
-    }}
+            class="item ${this.kindOf(layout)} ${status} ${opens ? "opens" : ""}"
+            @pointerleave=${this.hideTip}
             @pointermove=${(event) => this.tip(event, item, now, layout === "tiles" ? TILE_CURVE.height : ROW_CURVE.height)}
-            @click=${() => tappable && gestures.click()}
+            @click=${(event) => opens && this.openPart(event, item.entity)}
         >
-            ${tappable ? b2`<button class="cover" aria-label=${label}></button>` : b2`<span class="cover"></span>`}
+            ${opens ? b2`<button class="cover" aria-label=${label}></button>` : b2`<span class="cover"></span>`}
             ${layout === "tiles" ? this.tile(item, now) : layout === "compact" ? this.chip(item, now) : this.row(item, now)}
         </div>`;
   }
@@ -3648,7 +3862,7 @@ var ClimateOverviewCard = class extends i4 {
   }
   /** The line under a row's name: the day's lowest and highest and the thermostat, or that the sensor is missing. */
   detail(item, now) {
-    if (item.missing) return b2`<span class="sub"><span>${this.text("common.missing")}</span></span>`;
+    if (item.missing) return this.missing(item);
     const minMax = this.minMax(item, now);
     const thermostat = this.thermostat(item);
     if (!minMax && thermostat === A) return A;
@@ -3665,7 +3879,7 @@ var ClimateOverviewCard = class extends i4 {
             <span class="head">
                 <span class="v">${this.temperatureHtml(item)}${this.trend(item, now)}${battery}</span>
                 <span class="details"
-                    >${item.missing ? b2`<span class="sub"><span>${this.text("common.missing")}</span></span>` : b2`${this.humidity(item, true)}${minMax ? b2`<span class="sub"><span>${minMax}</span></span>` : A}${thermostat === A ? A : b2`<span class="sub">${thermostat}</span>`}`}</span
+                    >${item.missing ? this.missing(item) : b2`${this.humidity(item, true)}${minMax ? b2`<span class="sub"><span>${minMax}</span></span>` : A}${thermostat === A ? A : b2`<span class="sub">${thermostat}</span>`}`}</span
                 >
             </span>
             ${this.config.graph === false ? A : this.tilePlot(item, now)}`;
@@ -3673,7 +3887,11 @@ var ClimateOverviewCard = class extends i4 {
   chip(item, now) {
     return b2`${this.name(item)}
             <span class="v">${this.temperatureHtml(item)}${this.trend(item, now)}</span>
-            ${item.missing ? b2`<span class="sub"><span>${this.text("common.missing")}</span></span>` : this.humidity(item)}`;
+            ${item.missing ? this.missing(item) : this.humidity(item)}`;
+  }
+  /** What a missing sensor has in place of its details, with the sensor's ID in a popup. */
+  missing(item) {
+    return b2`<span class="sub"><span>${this.text("common.missing")}</span>${idsInfo([item.entity])}</span>`;
   }
   /** The humidity, which opens its own sensor, as the rest of the item opens the temperature's. */
   humidity(item, icon = false) {
@@ -3686,7 +3904,6 @@ var ClimateOverviewCard = class extends i4 {
             class="part h ${status ? "off" : ""}"
             title=${title}
             aria-label="${item.name} ${this.text("common.humidity")} ${text}"
-            @pointerdown=${this.keepFromItem}
             @click=${(event) => this.openPart(event, entity)}
         >
             ${icon ? b2`<ha-icon icon="mdi:water-percent"></ha-icon>` : A}${text}
@@ -3710,7 +3927,6 @@ var ClimateOverviewCard = class extends i4 {
             class="part thermo"
             title=${full}
             aria-label="${item.name} ${full}"
-            @pointerdown=${this.keepFromItem}
             @click=${(event) => this.openPart(event, climate.entity_id)}
         >
             <ha-icon class=${lit} icon=${MODE_ICONS[climate.state] ?? "mdi:thermostat"}></ha-icon>${target ? `${target}\xB0` : mode}
@@ -3766,16 +3982,20 @@ var ClimateOverviewCard = class extends i4 {
   }
   // ---- The line ----
   /**
-   * One row: the title, and the items outside their range by name and reading, as counts where the names don't fit, with a
-   * popup that says what is wrong with each. With none outside, the range the readings are in. The rest of the line opens
-   * the whole card.
+   * One row: the title, and the items outside their range or without a sensor by name and reading, as counts where the names
+   * don't fit, with a popup that says what is wrong with each. With none of them, the range the readings are in. The rest
+   * of the line opens the whole card.
    */
   line() {
+    if (!this.items.length) {
+      return b2`<ha-card class="line">
+                <div class="look-line look-line-inset">${problem("setup", this.text("common.no_items"), { beside: true })}</div>
+            </ha-card>`;
+    }
     const summary = this.summary();
-    const off = this.items.filter(outside);
+    const off = this.items.filter((item) => item.missing || outside(item));
     const now = rangeNow(this.items);
     const readings = now ? `${[...new Set([now.low, now.high].map((value) => this.number(value, 1)))].join(" \u2013 ")} ${now.unit}`.trim() : "";
-    const tone = summary ? `--look-state: var(${summary.count ? "--co-humid" : "--co-ok"})` : "";
     const title = this.shownTitle() || (summary?.count ? summary.short : summary?.full) || this.text("common.title");
     const label = [title, summary?.full, off.length ? off.map((item) => item.name).join(", ") : readings].filter(Boolean).join(", ");
     return b2`<ha-card class="line">
@@ -3788,9 +4008,7 @@ var ClimateOverviewCard = class extends i4 {
                 @click=${this.openDialog}
                 @keydown=${this.lineKey}
             >
-                <span class="look-disc" style=${tone} title=${summary?.full ?? A}
-                    ><ha-icon icon=${this.config.icon || "mdi:home-thermometer-outline"}></ha-icon
-                ></span>
+                ${this.disc(summary)}
                 <span class="look-line-main">${title}</span>
                 <span class="look-line-rest">
                     ${off.length ? [this.offRest("long", this.offWords(off)), this.offRest("short", this.offCounts(off))] : b2`<span class="look-rest-long">${readings}</span>`}
@@ -3800,7 +4018,7 @@ var ClimateOverviewCard = class extends i4 {
             <dialog class="look-dialog" aria-label=${title} @close=${this.dialogClosed} @click=${this.dialogClick}></dialog>
         </ha-card>`;
   }
-  /** One wording of the items outside their range. A hover shows their popup and a click or a tap pins it. */
+  /** One wording of the items something is wrong with. A hover shows their popup and a click or a tap pins it. */
   offRest(wording, content) {
     return b2`<span
             class="look-rest-${wording} ${this.pop === "pinned" ? "open" : ""}"
@@ -3813,6 +4031,7 @@ var ClimateOverviewCard = class extends i4 {
   offWords(off) {
     return off.map((item, index) => {
       const { temperature } = item.status;
+      if (item.missing) return b2`${index ? " \xB7 " : ""}${item.name} <span>–</span>`;
       const value = temperature ? `${this.number(item.temperature, 1)}\xB0` : `${this.number(item.humidity, 0)} %`;
       return b2`${index ? " \xB7 " : ""}${item.name} <span class=${temperature ?? "humid"}>${value}</span>`;
     });
@@ -3821,17 +4040,28 @@ var ClimateOverviewCard = class extends i4 {
     const kinds = [
       { kind: "cold", icon: "mdi:snowflake", count: off.filter((item) => item.status.temperature === "cold").length },
       { kind: "warm", icon: "mdi:fire", count: off.filter((item) => item.status.temperature === "warm").length },
-      { kind: "humid", icon: "mdi:water-percent", count: off.filter((item) => !item.status.temperature).length }
+      { kind: "humid", icon: "mdi:water-percent", count: off.filter((item) => outside(item) && !item.status.temperature).length },
+      { kind: "", icon: MISSING_ICON, count: off.filter((item) => item.missing).length }
     ];
     return kinds.filter(({ count }) => count).map(({ kind, icon, count }) => b2`<span class="look-rest-item ${kind}"><ha-icon icon=${icon}></ha-icon>${count}</span>`);
   }
-  /** The popup: a block for each item outside its range, with each reading that is out and the limit it has passed. */
+  /**
+   * The popup: a block for each item outside its range, with each reading that is out and the limit it has passed, and for
+   * each one whose sensor is missing, with the sensor's ID.
+   */
   popBox(off) {
     const degrees = (value, unit) => `${this.number(value, Number.isInteger(value) ? 0 : 1)} ${unit}`.trim();
     const reason = (value, limit, over) => this.format(this.text(over ? "common.over_limit" : "common.under_limit"), { value, limit });
     return b2`<div class="pop ${this.pop ?? ""} ${this.popAbove ? "above" : ""}" role="tooltip" ?hidden=${!this.pop}>
             <div class="pop-in look-scroll">
                 ${off.map((item) => {
+      if (item.missing) {
+        return b2`<div class="pop-block">
+                            <div class="pop-name"><ha-icon icon=${MISSING_ICON}></ha-icon><span>${item.name}</span></div>
+                            <div>${this.text("common.missing")}</div>
+                            <div class="pop-id">${item.entity}</div>
+                        </div>`;
+      }
       const { temperature, humidity } = item.status;
       const range = item.range;
       const icon = temperature === "cold" ? "mdi:snowflake" : temperature === "warm" ? "mdi:fire" : "mdi:water-percent";
@@ -3977,28 +4207,7 @@ var ClimateOverviewCard = class extends i4 {
       minute: "2-digit"
     }).format(time);
   }
-  // ---- Actions and texts ----
-  gesturesFor(entity) {
-    let gestures = this.gestures.get(entity);
-    if (!gestures) {
-      gestures = new GestureDetector(
-        () => this.config,
-        (gesture) => this.act(entity, gesture)
-      );
-      this.gestures.set(entity, gestures);
-    }
-    return gestures;
-  }
-  act(entity, gesture) {
-    const { tap_action, hold_action, double_tap_action } = this.config ?? {};
-    this.dispatchEvent(
-      new CustomEvent("hass-action", {
-        detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
-        bubbles: true,
-        composed: true
-      })
-    );
-  }
+  // ---- Texts ----
   language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
   }
@@ -4033,6 +4242,9 @@ __decorateClass([
 __decorateClass([
   r5()
 ], ClimateOverviewCard.prototype, "narrow", 2);
+__decorateClass([
+  r5()
+], ClimateOverviewCard.prototype, "tight", 2);
 __decorateClass([
   r5()
 ], ClimateOverviewCard.prototype, "filled", 2);

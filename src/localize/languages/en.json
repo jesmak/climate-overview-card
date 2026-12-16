@@ -5,7 +5,7 @@
         "title": "Climate",
         "invalid_configuration": "Invalid configuration",
         "invalid_height": "Invalid height. It must be a number of pixels, at least {min}.",
-        "no_items": "No sensors yet. Add them in the card's settings.",
+        "no_items": "Add the sensors in the card's settings",
         "unavailable": "Unavailable",
         "summary_outside_one": "{count} outside the comfort range",
         "summary_outside_other": "{count} outside the comfort range",
@@ -20,6 +20,7 @@
         "trend_flat": "Steady",
         "removed_options": "These options are no longer in use, {options}. Remove them.",
         "invalid_layout": "Invalid layout. It must be rows, tiles, compact or line.",
+        "invalid_icon_color": "Invalid icon_color. It must be true or false.",
         "invalid_chart_rows": "Invalid chart_rows. It must be 0.5, 1, 2 or 3.",
         "invalid_rows": "Invalid rows. It must be a whole number of at least {min}.",
         "missing": "Sensor not found",
@@ -76,6 +77,8 @@
         "humidity_min": "Lowest comfortable humidity",
         "humidity_max": "Highest comfortable humidity",
         "icon": "Icon",
+        "icon_helper": "Left empty, no icon is shown",
+        "icon_color": "Colour the icon by state",
         "layout_line": "Line",
         "chart_rows": "Height of the graph, in rows",
         "chart_rows_0_5": "Half a row, without a scale",
@@ -89,10 +92,6 @@
         "part_thermostat": "Thermostat",
         "part_battery": "Low battery warning",
         "part_graph": "Graph of the last 24 hours",
-        "part_humidity_graph": "Humidity in the graph",
-        "interactions": "Interactions",
-        "tap_action": "Tap",
-        "hold_action": "Hold",
-        "double_tap_action": "Double tap"
+        "part_humidity_graph": "Humidity in the graph"
     }
 }

@@ -8,8 +8,6 @@ import type { CSSResultGroup, PropertyValues, TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 
-import { GestureDetector, isTappable } from "./actions";
-import type { Gesture } from "./actions";
 import { CARD_VERSION, CHART_ROWS, HISTORY_HOURS, LAYOUTS, MIN_SPAN, REFETCH_MS } from "./const";
 import "./editor";
 import { ScrollFade } from "./fade";
@@ -36,9 +34,9 @@ import {
 import type { HistoryRow, Item, Series, StatisticRow } from "./items";
 import { heightStyle, removedOptions, rowsHeight, validHeight, validRows, wholeRows } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { markBar, measureLine, placeDialog } from "./look";
+import { idsInfo, markBar, measureLine, placeDialog, problem } from "./look";
 import type { LineFit } from "./look";
-import { SLACK_PX, blank, chartRowsOf, gridOptions, hasHeader, lineShare, minRows } from "./size";
+import { SLACK_PX, blank, chartRowsOf, gridOptions, iconOf, lineShare, minRows } from "./size";
 import { styles } from "./styles";
 import type { ClimateOverviewCardConfig, Layout } from "./types";
 
@@ -71,6 +69,9 @@ const HOUR_MS = 3_600_000;
 /** Under this width the card has less padding, and its rows put the humidity under the temperature. */
 const NARROW_PX = 400;
 
+/** Under this width the header's count is without its words. */
+const TIGHT_PX = 300;
+
 /** The gap between a tile's temperature and each of its details on one line, and the room it must have left over. */
 const INLINE_GAP_PX = 12;
 const INLINE_SPARE_PX = 24;
@@ -98,6 +99,9 @@ const MODE_ICONS: Record<string, string> = {
     off: "mdi:power",
 };
 
+/** The icon of a sensor that isn't there, as the shared problems have it. */
+const MISSING_ICON = "mdi:help-circle-outline";
+
 const px = (value: string) => parseFloat(value) || 0;
 
 /** How much smaller an element is drawn than laid out, as in a dialog's opening scale. 1 when it isn't drawn. */
@@ -117,6 +121,7 @@ export class ClimateOverviewCard extends LitElement {
     /** The 5-minute statistics, by entity, for their own minimums and maximums. */
     @state() private statistics = new Map<string, StatisticRow[]>();
     @state() private narrow = false;
+    @state() private tight = false;
     /** The whole rows the card fills on a sections view's automatic rows, in pixels, or 0. */
     @state() private filled = 0;
     /** The pixels each line of items grows by to fill the card's rows. */
@@ -135,7 +140,6 @@ export class ClimateOverviewCard extends LitElement {
     private fetching = false;
     private timer?: number;
     private readonly resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => this.measure());
-    private readonly gestures = new Map<string, GestureDetector>();
     private items: Item[] = [];
     private watched: string[] = [];
     /** The whole card in the line's dialog. */
@@ -143,11 +147,7 @@ export class ClimateOverviewCard extends LitElement {
 
     constructor() {
         super();
-        new ScrollFade(
-            this,
-            () => (this.scrolls() ? this.renderRoot.querySelectorAll<HTMLElement>(".list") : []),
-            () => "both",
-        );
+        new ScrollFade(this, () => (this.scrolls() ? this.renderRoot.querySelectorAll<HTMLElement>(".list") : []));
     }
 
     public static getConfigElement(): HTMLElement {
@@ -156,7 +156,7 @@ export class ClimateOverviewCard extends LitElement {
 
     /** Every area's sensors, so the card shows something from the card picker. */
     public static getStubConfig(hass?: HomeAssistant): Record<string, unknown> {
-        return { icon: "mdi:home-thermometer-outline", items: hass ? itemsFromAreas(hass) : [] };
+        return { items: hass ? itemsFromAreas(hass) : [] };
     }
 
     public setConfig(config: ClimateOverviewCardConfig): void {
@@ -174,8 +174,11 @@ export class ClimateOverviewCard extends LitElement {
         ) {
             fail("invalid_configuration");
         }
+        // YAML reads a title such as 2026 as a number.
+        if (config.title != null) config = { ...config, title: String(config.title) };
         const removed = removedOptions(config);
         if (removed.length) fail("removed_options", { options: removed.join(", ") });
+        if (config.icon_color != null && typeof config.icon_color !== "boolean") fail("invalid_icon_color");
         if (config.layout != null && !LAYOUTS.includes(config.layout)) fail("invalid_layout");
         if (config.chart_rows != null && !CHART_ROWS.includes(config.chart_rows)) fail("invalid_chart_rows");
         const least = minRows(config);
@@ -230,8 +233,6 @@ export class ClimateOverviewCard extends LitElement {
         super.disconnectedCallback();
         window.clearInterval(this.timer);
         this.resizes?.disconnect();
-        for (const gestures of this.gestures.values()) gestures.dispose();
-        this.gestures.clear();
         this.closePop();
         // Off the page a dialog keeps its `open`, and would come back open but not placed.
         this.renderRoot.querySelector<HTMLDialogElement>(".look-dialog")?.close();
@@ -335,8 +336,10 @@ export class ClimateOverviewCard extends LitElement {
         const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
         if (!card?.offsetWidth) return;
         const narrow = card.offsetWidth < NARROW_PX;
-        if (narrow !== this.narrow) {
+        const tight = card.offsetWidth < TIGHT_PX;
+        if (narrow !== this.narrow || tight !== this.tight) {
             this.narrow = narrow;
+            this.tight = tight;
             return;
         }
         if (this.isLine()) {
@@ -446,9 +449,9 @@ export class ClimateOverviewCard extends LitElement {
             .join(" ");
         const now = Date.now();
         return html`<ha-card class=${classes} style=${style}>
-            ${hasHeader(this.config) ? this.header() : nothing}
-            <div class="list look-scroll">
-                <div class="groups ${layout === "rows" ? this.rowColumns() : ""}">
+            ${this.header()}
+            <div class="list look-scroll ${this.items.length ? "" : "empty"}">
+                <div class="groups ${layout === "rows" && this.items.length ? this.rowColumns() : ""}">
                     ${
                         this.items.length
                             ? groupsOf(this.items).map(
@@ -464,7 +467,7 @@ export class ClimateOverviewCard extends LitElement {
                                           </div>
                                       </div>`,
                               )
-                            : html`<div class="empty">${this.text("common.no_items")}</div>`
+                            : problem("setup", this.text("common.no_items"))
                     }
                 </div>
             </div>
@@ -479,9 +482,9 @@ export class ClimateOverviewCard extends LitElement {
         return `grid-template-columns: repeat(${columns}, minmax(0, 1fr))`;
     }
 
-    /** How many items are outside their range, in a few words and in full, or nothing when none is held to a range. */
+    /** How many items are outside their range, in a few words and in full, or nothing when none with a reading is held to one. */
     private summary(): { count: number; short: string; full: string } | undefined {
-        if (!this.items.some((item) => item.range)) return undefined;
+        if (!this.items.some((item) => item.range && (item.temperature !== null || item.humidity !== null))) return undefined;
         const count = this.items.filter(outside).length;
         if (!count) return { count, short: this.text("common.inside"), full: this.text("common.summary_ok") };
         const form = new Intl.PluralRules(this.language()).select(count) === "one" ? "one" : "other";
@@ -492,41 +495,50 @@ export class ClimateOverviewCard extends LitElement {
         };
     }
 
-    private header(): TemplateResult {
-        const { icon, summary: counted } = this.config!;
+    /** The card's icon, in the colour of its state unless the user has turned that off, or nothing for an emptied icon. */
+    private disc(summary: { count: number; full: string } | undefined): TemplateResult | typeof nothing {
+        const icon = iconOf(this.config!);
+        if (!icon) return nothing;
+        const coloured = summary && this.config!.icon_color !== false;
+        const tone = coloured ? `--look-state: var(${summary.count ? "--co-humid" : "--co-ok"})` : nothing;
+        return html`<span class="look-disc" style=${tone} title=${summary?.full ?? nothing}><ha-icon icon=${icon}></ha-icon></span>`;
+    }
+
+    /** The icon, the title and the count, or nothing when there is none of them, as with a count alone and no readings. */
+    private header(): TemplateResult | typeof nothing {
+        const summary = this.summary();
+        const counted = summary && this.config!.summary !== false;
         const title = this.shownTitle();
-        const summary = counted !== false ? this.summary() : undefined;
+        if (!title && !counted && !iconOf(this.config!)) return nothing;
         return html`<div class="look-header">
-            ${icon ? html`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : nothing}
+            ${this.disc(summary)}
             <span class="look-title">${title}</span>
-            ${summary ? html`<span class="pill ${summary.count ? "off" : "ok"}" title=${summary.full}>${summary.short}</span>` : nothing}
+            ${counted ? this.countPill(summary) : nothing}
         </div>`;
+    }
+
+    /** The count of items outside their range. Where the words would leave the title no room, the number or a tick alone. */
+    private countPill({ count, short, full }: { count: number; short: string; full: string }): TemplateResult {
+        const words = this.tight ? (count ? String(count) : html`<ha-icon icon="mdi:check"></ha-icon>`) : short;
+        return html`<span class="pill ${count ? "off" : "ok"}" role="img" title=${full} aria-label=${full}>${words}</span>`;
     }
 
     // ---- The items ----
 
     private item(item: Item, layout: Layout, now: number): TemplateResult {
-        const config = this.config!;
         const status = item.status.temperature ?? (item.status.humidity ? "humid" : "");
-        const tappable = !item.missing && isTappable(config);
+        const opens = !item.missing;
         const reading = item.temperature === null ? this.text("common.unavailable") : this.temperature(item);
         const label = `${item.name} ${item.missing ? this.text("common.missing") : reading}`;
-        const gestures = this.gesturesFor(item.entity);
-        // The taps are taken by the whole item, so a tooltip on a part of it takes none away. The button under it is for the
+        // The clicks are taken by the whole item, so a tooltip on a part of it takes none away. The button under it is for the
         // keyboard, whose click ends up here too.
         return html`<div
-            class="item ${this.kindOf(layout)} ${status} ${tappable ? "taps" : ""}"
-            @pointerdown=${(event: PointerEvent) => tappable && gestures.pointerDown(event)}
-            @pointerup=${() => gestures.pointerUp()}
-            @pointercancel=${() => gestures.pointerUp()}
-            @pointerleave=${() => {
-                gestures.pointerUp();
-                this.hideTip();
-            }}
+            class="item ${this.kindOf(layout)} ${status} ${opens ? "opens" : ""}"
+            @pointerleave=${this.hideTip}
             @pointermove=${(event: PointerEvent) => this.tip(event, item, now, layout === "tiles" ? TILE_CURVE.height : ROW_CURVE.height)}
-            @click=${() => tappable && gestures.click()}
+            @click=${(event: Event) => opens && this.openPart(event, item.entity)}
         >
-            ${tappable ? html`<button class="cover" aria-label=${label}></button>` : html`<span class="cover"></span>`}
+            ${opens ? html`<button class="cover" aria-label=${label}></button>` : html`<span class="cover"></span>`}
             ${layout === "tiles" ? this.tile(item, now) : layout === "compact" ? this.chip(item, now) : this.row(item, now)}
         </div>`;
     }
@@ -569,7 +581,7 @@ export class ClimateOverviewCard extends LitElement {
 
     /** The line under a row's name: the day's lowest and highest and the thermostat, or that the sensor is missing. */
     private detail(item: Item, now: number): TemplateResult | typeof nothing {
-        if (item.missing) return html`<span class="sub"><span>${this.text("common.missing")}</span></span>`;
+        if (item.missing) return this.missing(item);
         const minMax = this.minMax(item, now);
         const thermostat = this.thermostat(item);
         if (!minMax && thermostat === nothing) return nothing;
@@ -590,7 +602,7 @@ export class ClimateOverviewCard extends LitElement {
                 <span class="details"
                     >${
                         item.missing
-                            ? html`<span class="sub"><span>${this.text("common.missing")}</span></span>`
+                            ? this.missing(item)
                             : html`${this.humidity(item, true)}${minMax ? html`<span class="sub"><span>${minMax}</span></span>` : nothing}${
                                   thermostat === nothing ? nothing : html`<span class="sub">${thermostat}</span>`
                               }`
@@ -603,7 +615,12 @@ export class ClimateOverviewCard extends LitElement {
     private chip(item: Item, now: number): TemplateResult {
         return html`${this.name(item)}
             <span class="v">${this.temperatureHtml(item)}${this.trend(item, now)}</span>
-            ${item.missing ? html`<span class="sub"><span>${this.text("common.missing")}</span></span>` : this.humidity(item)}`;
+            ${item.missing ? this.missing(item) : this.humidity(item)}`;
+    }
+
+    /** What a missing sensor has in place of its details, with the sensor's ID in a popup. */
+    private missing(item: Item): TemplateResult {
+        return html`<span class="sub"><span>${this.text("common.missing")}</span>${idsInfo([item.entity])}</span>`;
     }
 
     /** The humidity, which opens its own sensor, as the rest of the item opens the temperature's. */
@@ -617,7 +634,6 @@ export class ClimateOverviewCard extends LitElement {
             class="part h ${status ? "off" : ""}"
             title=${title}
             aria-label="${item.name} ${this.text("common.humidity")} ${text}"
-            @pointerdown=${this.keepFromItem}
             @click=${(event: Event) => this.openPart(event, entity)}
         >
             ${icon ? html`<ha-icon icon="mdi:water-percent"></ha-icon>` : nothing}${text}
@@ -644,14 +660,11 @@ export class ClimateOverviewCard extends LitElement {
             class="part thermo"
             title=${full}
             aria-label="${item.name} ${full}"
-            @pointerdown=${this.keepFromItem}
             @click=${(event: Event) => this.openPart(event, climate.entity_id)}
         >
             <ha-icon class=${lit} icon=${MODE_ICONS[climate.state] ?? "mdi:thermostat"}></ha-icon>${target ? `${target}°` : mode}
         </button>`;
     }
-
-    private readonly keepFromItem = (event: Event): void => event.stopPropagation();
 
     private openPart(event: Event, entityId: string): void {
         event.stopPropagation();
@@ -717,18 +730,22 @@ export class ClimateOverviewCard extends LitElement {
     // ---- The line ----
 
     /**
-     * One row: the title, and the items outside their range by name and reading, as counts where the names don't fit, with a
-     * popup that says what is wrong with each. With none outside, the range the readings are in. The rest of the line opens
-     * the whole card.
+     * One row: the title, and the items outside their range or without a sensor by name and reading, as counts where the names
+     * don't fit, with a popup that says what is wrong with each. With none of them, the range the readings are in. The rest
+     * of the line opens the whole card.
      */
     private line(): TemplateResult {
+        if (!this.items.length) {
+            return html`<ha-card class="line">
+                <div class="look-line look-line-inset">${problem("setup", this.text("common.no_items"), { beside: true })}</div>
+            </ha-card>`;
+        }
         const summary = this.summary();
-        const off = this.items.filter(outside);
+        const off = this.items.filter((item) => item.missing || outside(item));
         const now = rangeNow(this.items);
         const readings = now
             ? `${[...new Set([now.low, now.high].map((value) => this.number(value, 1)))].join(" – ")} ${now.unit}`.trim()
             : "";
-        const tone = summary ? `--look-state: var(${summary.count ? "--co-humid" : "--co-ok"})` : "";
         const title = this.shownTitle() || (summary?.count ? summary.short : summary?.full) || this.text("common.title");
         const label = [title, summary?.full, off.length ? off.map((item) => item.name).join(", ") : readings].filter(Boolean).join(", ");
         return html`<ha-card class="line">
@@ -741,9 +758,7 @@ export class ClimateOverviewCard extends LitElement {
                 @click=${this.openDialog}
                 @keydown=${this.lineKey}
             >
-                <span class="look-disc" style=${tone} title=${summary?.full ?? nothing}
-                    ><ha-icon icon=${this.config!.icon || "mdi:home-thermometer-outline"}></ha-icon
-                ></span>
+                ${this.disc(summary)}
                 <span class="look-line-main">${title}</span>
                 <span class="look-line-rest">
                     ${
@@ -758,7 +773,7 @@ export class ClimateOverviewCard extends LitElement {
         </ha-card>`;
     }
 
-    /** One wording of the items outside their range. A hover shows their popup and a click or a tap pins it. */
+    /** One wording of the items something is wrong with. A hover shows their popup and a click or a tap pins it. */
     private offRest(wording: "long" | "short", content: TemplateResult[]): TemplateResult {
         return html`<span
             class="look-rest-${wording} ${this.pop === "pinned" ? "open" : ""}"
@@ -772,6 +787,7 @@ export class ClimateOverviewCard extends LitElement {
     private offWords(off: Item[]): TemplateResult[] {
         return off.map((item, index) => {
             const { temperature } = item.status;
+            if (item.missing) return html`${index ? " · " : ""}${item.name} <span>–</span>`;
             const value = temperature ? `${this.number(item.temperature!, 1)}°` : `${this.number(item.humidity!, 0)} %`;
             return html`${index ? " · " : ""}${item.name} <span class=${temperature ?? "humid"}>${value}</span>`;
         });
@@ -781,14 +797,18 @@ export class ClimateOverviewCard extends LitElement {
         const kinds = [
             { kind: "cold", icon: "mdi:snowflake", count: off.filter((item) => item.status.temperature === "cold").length },
             { kind: "warm", icon: "mdi:fire", count: off.filter((item) => item.status.temperature === "warm").length },
-            { kind: "humid", icon: "mdi:water-percent", count: off.filter((item) => !item.status.temperature).length },
+            { kind: "humid", icon: "mdi:water-percent", count: off.filter((item) => outside(item) && !item.status.temperature).length },
+            { kind: "", icon: MISSING_ICON, count: off.filter((item) => item.missing).length },
         ];
         return kinds
             .filter(({ count }) => count)
             .map(({ kind, icon, count }) => html`<span class="look-rest-item ${kind}"><ha-icon icon=${icon}></ha-icon>${count}</span>`);
     }
 
-    /** The popup: a block for each item outside its range, with each reading that is out and the limit it has passed. */
+    /**
+     * The popup: a block for each item outside its range, with each reading that is out and the limit it has passed, and for
+     * each one whose sensor is missing, with the sensor's ID.
+     */
     private popBox(off: Item[]): TemplateResult {
         const degrees = (value: number, unit: string) => `${this.number(value, Number.isInteger(value) ? 0 : 1)} ${unit}`.trim();
         const reason = (value: string, limit: string, over: boolean) =>
@@ -796,6 +816,13 @@ export class ClimateOverviewCard extends LitElement {
         return html`<div class="pop ${this.pop ?? ""} ${this.popAbove ? "above" : ""}" role="tooltip" ?hidden=${!this.pop}>
             <div class="pop-in look-scroll">
                 ${off.map((item) => {
+                    if (item.missing) {
+                        return html`<div class="pop-block">
+                            <div class="pop-name"><ha-icon icon=${MISSING_ICON}></ha-icon><span>${item.name}</span></div>
+                            <div>${this.text("common.missing")}</div>
+                            <div class="pop-id">${item.entity}</div>
+                        </div>`;
+                    }
                     const { temperature, humidity } = item.status;
                     const range = item.range!;
                     const icon = temperature === "cold" ? "mdi:snowflake" : temperature === "warm" ? "mdi:fire" : "mdi:water-percent";
@@ -1049,30 +1076,7 @@ export class ClimateOverviewCard extends LitElement {
         }).format(time);
     }
 
-    // ---- Actions and texts ----
-
-    private gesturesFor(entity: string): GestureDetector {
-        let gestures = this.gestures.get(entity);
-        if (!gestures) {
-            gestures = new GestureDetector(
-                () => this.config,
-                (gesture) => this.act(entity, gesture),
-            );
-            this.gestures.set(entity, gestures);
-        }
-        return gestures;
-    }
-
-    private act(entity: string, gesture: Gesture): void {
-        const { tap_action, hold_action, double_tap_action } = this.config ?? {};
-        this.dispatchEvent(
-            new CustomEvent("hass-action", {
-                detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
-                bubbles: true,
-                composed: true,
-            }),
-        );
-    }
+    // ---- Texts ----
 
     private language(): string {
         return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();

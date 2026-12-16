@@ -1,4 +1,3 @@
-import type { ActionConfig } from "./hass";
 import type { SizeConfig } from "./list-size";
 
 export type Layout = "rows" | "tiles" | "compact" | "line";
@@ -29,17 +28,13 @@ export interface ItemConfig extends ComfortBounds {
     comfort?: ItemComfort;
 }
 
-/** What a tap, a hold and a double tap on an item do, with its temperature sensor as the entity. */
-export interface ActionsConfig {
-    tap_action?: ActionConfig;
-    hold_action?: ActionConfig;
-    double_tap_action?: ActionConfig;
-}
-
-export interface ClimateOverviewCardConfig extends Omit<SizeConfig, "list_rows">, ActionsConfig, ComfortBounds {
+export interface ClimateOverviewCardConfig extends Omit<SizeConfig, "list_rows">, ComfortBounds {
     type: string;
     title?: string;
+    /** The icon before the title and at the line's start, `DEFAULT_ICON` when left out. An empty one is no icon. */
     icon?: string;
+    /** Whether the icon takes the colour of the card's state. Left out, it does. */
+    icon_color?: boolean;
     items?: ItemConfig[];
     layout?: Layout;
     /** The tiles' columns, or "auto" for as many as fit. */

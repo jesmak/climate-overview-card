@@ -53,9 +53,3 @@ export interface HomeAssistant {
     /** A state as the frontend shows it, translated. */
     formatEntityState?(state: HassEntity): string;
 }
-
-/** A tap, hold or double tap's action, in Home Assistant's own format. */
-export interface ActionConfig {
-    action: string;
-    [key: string]: unknown;
-}

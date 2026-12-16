@@ -279,6 +279,17 @@ describe("items", () => {
         expect(batteryLow(config({ battery_threshold: 13 }), kitchen!)).toBe(true);
     });
 
+    it("take the battery's level from the states now, and its sensor from a registry that has changed", () => {
+        const hass = home();
+        expect(batteryOf(hass, "sensor.kitchen_temperature")?.level).toBe(12);
+        hass.states = { ...hass.states, "sensor.kitchen_battery": state("sensor.kitchen_battery", "90", { device_class: "battery" }) };
+        expect(batteryOf(hass, "sensor.kitchen_temperature")?.level).toBe(90);
+        const moved = { entity_id: "sensor.kitchen_battery", device_id: "h" };
+        hass.entities = { ...hass.entities, "sensor.kitchen_battery": moved };
+        expect(batteryOf(hass, "sensor.kitchen_temperature")).toBeUndefined();
+        expect(batteryOf(hass, "sensor.hall_temperature")?.entity).toBe("sensor.kitchen_battery");
+    });
+
     it("carry their readings, battery and thermostat", () => {
         const [kitchen, hall] = itemsOf(
             home(),

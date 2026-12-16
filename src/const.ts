@@ -5,6 +5,8 @@ declare const __CARD_VERSION__: string;
 
 export const CARD_VERSION = __CARD_VERSION__;
 
+export const DEFAULT_ICON = "mdi:home-thermometer-outline";
+
 export const LAYOUTS: readonly Layout[] = ["rows", "tiles", "compact", "line"];
 
 export const CHART_ROWS: readonly ChartRows[] = [0.5, 1, 2, 3];
