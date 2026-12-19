@@ -11,7 +11,7 @@ import { repeat } from "lit/directives/repeat.js";
 import { CARD_VERSION, CHART_ROWS, HISTORY_HOURS, LAYOUTS, MIN_SPAN, REFETCH_MS } from "./const";
 import "./editor";
 import { ScrollFade } from "./fade";
-import { numberText } from "./format";
+import { numberText, timeText } from "./format";
 import type { HomeAssistant } from "./hass";
 import {
     batteryLow,
@@ -1069,11 +1069,7 @@ export class ClimateOverviewCard extends LitElement {
     /** A time of the last 24 hours, with its weekday when it was not today. */
     private when(time: number, now: number): string {
         const today = new Date(time).toDateString() === new Date(now).toDateString();
-        return new Intl.DateTimeFormat(this.language(), {
-            ...(today ? {} : { weekday: "short" }),
-            hour: "numeric",
-            minute: "2-digit",
-        }).format(time);
+        return timeText(this.language(), time, !today);
     }
 
     // ---- Texts ----

@@ -1026,6 +1026,16 @@ function numberText(language, value, digits) {
   }
   return formatter.format(Number(value.toFixed(digits)) || 0);
 }
+var timeFormatters = /* @__PURE__ */ new Map();
+function timeText(language, time, weekday) {
+  const key = `${language} ${weekday}`;
+  let formatter = timeFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(language, { ...weekday ? { weekday: "short" } : {}, hour: "numeric", minute: "2-digit" });
+    timeFormatters.set(key, formatter);
+  }
+  return formatter.format(time);
+}
 
 // src/items.ts
 var HOUR_MS = 36e5;
@@ -4201,11 +4211,7 @@ var ClimateOverviewCard = class extends i4 {
   /** A time of the last 24 hours, with its weekday when it was not today. */
   when(time, now) {
     const today = new Date(time).toDateString() === new Date(now).toDateString();
-    return new Intl.DateTimeFormat(this.language(), {
-      ...today ? {} : { weekday: "short" },
-      hour: "numeric",
-      minute: "2-digit"
-    }).format(time);
+    return timeText(this.language(), time, !today);
   }
   // ---- Texts ----
   language() {
