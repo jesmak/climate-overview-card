@@ -1,4 +1,4 @@
-/*! climate-overview-card 2.0.0 | MIT License */
+/*! climate-overview-card 2.0.1 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -711,7 +711,7 @@ var c4 = e5(class extends i5 {
 });
 
 // src/const.ts
-var CARD_VERSION = "2.0.0";
+var CARD_VERSION = "2.0.1";
 var DEFAULT_ICON = "mdi:home-thermometer-outline";
 var LAYOUTS = ["rows", "tiles", "compact", "line"];
 var CHART_ROWS = [0.5, 1, 2, 3];
@@ -1618,6 +1618,10 @@ function gridOptions(config) {
 }
 var SQUEEZE_PX = { rows: 6, compact: 4, tiles: 4 };
 var SLACK_PX = 0.01;
+var DRAWN_PX = 1 / 8;
+function steadyHeight(content, last, lines) {
+  return content < last && last - content <= lines * DRAWN_PX ? last : content;
+}
 function lineShare(spare, lines, layout) {
   if (!lines || Math.abs(spare) <= SLACK_PX) return 0;
   if (spare > 0) return Math.floor(spare / lines * 32) / 32;
@@ -3436,6 +3440,8 @@ var ClimateOverviewCard = class extends i4 {
     this.tight = false;
     this.filled = 0;
     this.share = 0;
+    /** The content's height the rows were last filled by. */
+    this.content = 0;
     this.inline = false;
     this.lineFit = { rest: "words", label: true };
     this.popAbove = false;
@@ -3716,7 +3722,9 @@ var ClimateOverviewCard = class extends i4 {
     const inside = list.firstElementChild.getBoundingClientRect();
     const before = (list.getBoundingClientRect().top - top) / scale;
     const lines = this.lineCount(card);
-    const content = before + inside.height / scale + px(style.paddingBottom) + px(style.borderBottomWidth) - this.share * lines;
+    const measured = before + inside.height / scale + px(style.paddingBottom) + px(style.borderBottomWidth) - this.share * lines;
+    const content = steadyHeight(measured, this.content, lines);
+    this.content = content;
     let filled = held ? 0 : wholeRows(content - SLACK_PX);
     const fewer = filled - 64;
     if (fewer >= rowsHeight(minRows(this.config)) && lineShare(fewer - content, lines, layout) < 0) filled = fewer;

@@ -36,7 +36,7 @@ import { heightStyle, removedOptions, rowsHeight, validHeight, validRows, wholeR
 import { browserLanguage, translate } from "./localize/localize";
 import { idsInfo, markBar, measureLine, placeDialog, problem } from "./look";
 import type { LineFit } from "./look";
-import { SLACK_PX, blank, chartRowsOf, gridOptions, iconOf, lineShare, minRows } from "./size";
+import { SLACK_PX, blank, chartRowsOf, gridOptions, iconOf, lineShare, minRows, steadyHeight } from "./size";
 import { styles } from "./styles";
 import type { ClimateOverviewCardConfig, Layout } from "./types";
 
@@ -126,6 +126,8 @@ export class ClimateOverviewCard extends LitElement {
     @state() private filled = 0;
     /** The pixels each line of items grows by to fill the card's rows. */
     @state() private share = 0;
+    /** The content's height the rows were last filled by. */
+    private content = 0;
     /** Whether every tile has room for its details on the line of its temperature. */
     @state() private inline = false;
     /** How the line fits its width, as `measureLine()` measured it. */
@@ -390,7 +392,9 @@ export class ClimateOverviewCard extends LitElement {
         const inside = list.firstElementChild!.getBoundingClientRect();
         const before = (list.getBoundingClientRect().top - top) / scale;
         const lines = this.lineCount(card);
-        const content = before + inside.height / scale + px(style.paddingBottom) + px(style.borderBottomWidth) - this.share * lines;
+        const measured = before + inside.height / scale + px(style.paddingBottom) + px(style.borderBottomWidth) - this.share * lines;
+        const content = steadyHeight(measured, this.content, lines);
+        this.content = content;
         let filled = held ? 0 : wholeRows(content - SLACK_PX);
         const fewer = filled - 64;
         if (fewer >= rowsHeight(minRows(this.config!)) && lineShare(fewer - content, lines, layout) < 0) filled = fewer;

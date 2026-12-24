@@ -94,6 +94,40 @@ describe("the header", () => {
     });
 });
 
+describe("filling the rows", () => {
+    /** The height five rows are drawn at on a page at 75 %, which cuts each half of a row's share to 1/64 px of the screen. */
+    const drawn = (share: number, row: number) => 5 * (row + (2 * Math.floor((share / 2) * 0.75 * 64)) / 64 / 0.75);
+
+    it.each([
+        ["growing its rows", 46.115],
+        ["squeezing them", 40.6875],
+        ["a hair over what they can give up", 45.6156],
+    ])("settles on a zoomed page when %s", async (_, row) => {
+        let measures = 0;
+        const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(480);
+        const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+            if (!this.classList.contains("groups")) return { top: this.classList.contains("list") ? 34 : 0, width: 480 } as DOMRect;
+            if (++measures > 20) throw new Error("The card keeps correcting itself");
+            const style = this.closest("ha-card")!.getAttribute("style") ?? "";
+            return { height: drawn(parseFloat(/--co-line-share: ([-\d.]+)px/.exec(style)?.[1] ?? "0"), row) } as DOMRect;
+        });
+        try {
+            const element = document.createElement("climate-overview-card") as ClimateOverviewCard;
+            const items = [1, 2, 3, 4, 5].map((room) => ({ temperature: `sensor.room_${room}` }));
+            element.setConfig({ type: "custom:climate-overview-card", items });
+            element.layout = "grid";
+            element.hass = HASS;
+            document.body.append(element);
+            while (!(await element.updateComplete));
+            expect(element.shadowRoot!.querySelectorAll(".item")).toHaveLength(5);
+            expect(measures).toBeGreaterThan(1);
+        } finally {
+            width.mockRestore();
+            box.mockRestore();
+        }
+    });
+});
+
 describe("what is missing", () => {
     it.each<Layout>(["rows", "tiles", "compact"])(
         "keeps its place with its ID in a popup in the %s layout, and opens nothing",

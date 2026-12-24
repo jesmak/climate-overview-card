@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { gridOptions, hasHeader, lineShare, minRows } from "../src/size";
+import { gridOptions, hasHeader, lineShare, minRows, steadyHeight } from "../src/size";
 import type { ClimateOverviewCardConfig } from "../src/types";
 
 const config = (extra: Partial<ClimateOverviewCardConfig> = {}): ClimateOverviewCardConfig => ({
@@ -67,5 +67,14 @@ describe("a line's share", () => {
         expect(lineShare(-17, 11, "rows")).toBe(-1.5625);
         expect(lineShare(-67, 11, "rows")).toBe(0);
         expect(lineShare(-13, 3, "tiles")).toBe(0);
+    });
+});
+
+describe("the content's height", () => {
+    it("follows every growth, and a shrinking only when it is more than the lines are drawn off by", () => {
+        expect(steadyHeight(200.02, 200, 8)).toBe(200.02);
+        expect(steadyHeight(199.5, 200, 8)).toBe(200);
+        expect(steadyHeight(198.9, 200, 8)).toBe(198.9);
+        expect(steadyHeight(199.99, 200, 0)).toBe(199.99);
     });
 });

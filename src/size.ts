@@ -77,10 +77,22 @@ const SQUEEZE_PX = { rows: 6, compact: 4, tiles: 4 };
 /** Room for a measure read in fractions of a pixel, smaller than the 1/64 px a browser lays out in. */
 export const SLACK_PX = 0.01;
 
+/** The most a line of items is drawn off the height it is counted as, on a page zoomed out as far as it goes. */
+const DRAWN_PX = 1 / 8;
+
+/**
+ * The content's height to fill the rows by, from the one just measured and the last one used. A zoomed page draws each line
+ * a hair off its counted height, and another hair off after its share has changed, so a card that followed every measure
+ * would correct itself forever. A content lower than the last by no more than those hairs is taken as unchanged.
+ */
+export function steadyHeight(content: number, last: number, lines: number): number {
+    return content < last && last - content <= lines * DRAWN_PX ? last : content;
+}
+
 /**
  * What each line of items grows by to fill the room to spare, or gives up, as a negative number, when the room is a few
- * pixels short. 0 when the lines can't give enough. It is in steps whose half the browser can lay out, as what is drawn
- * would otherwise differ from what is counted, and the card would keep correcting itself.
+ * pixels short. 0 when the lines can't give enough. It is in steps whose half the browser can lay out, so that at full size
+ * what is drawn is what is counted. On a zoomed page it isn't, which `steadyHeight()` is for.
  */
 export function lineShare(spare: number, lines: number, layout: "rows" | "compact" | "tiles"): number {
     if (!lines || Math.abs(spare) <= SLACK_PX) return 0;
