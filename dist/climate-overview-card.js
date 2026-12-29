@@ -2490,6 +2490,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
             var(--primary-background-color, #fff);
         color: var(--primary-text-color);
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+        /* The dialog itself takes the focus after a press on nothing in it, and a key then outlines all of it. */
+        outline: none;
         animation: look-dialog-in var(--ha-animation-duration-normal, 250ms) ease;
     }
 
@@ -2545,9 +2547,20 @@ function placeDialog(dialog, line) {
   const width = Math.min(Math.max(box.width, DIALOG_MIN_PX), window.innerWidth - 2 * DIALOG_EDGE_PX);
   dialog.style.width = `${width}px`;
   dialog.style.left = `${Math.min(Math.max(box.left, DIALOG_EDGE_PX), window.innerWidth - width - DIALOG_EDGE_PX)}px`;
-  const height = dialog.offsetHeight;
-  const top = box.top + height <= window.innerHeight - DIALOG_EDGE_PX ? box.top : box.bottom - height;
-  dialog.style.top = `${Math.max(top, DIALOG_EDGE_PX)}px`;
+  const lowest = window.innerHeight - dialog.offsetHeight - DIALOG_EDGE_PX;
+  dialog.style.top = `${Math.max(Math.min(box.top, lowest), DIALOG_EDGE_PX)}px`;
+}
+var pressedBeside = /* @__PURE__ */ new WeakSet();
+function closeBeside(event) {
+  const dialog = event.currentTarget;
+  const { clientX: x2, clientY: y3 } = event;
+  const box = dialog.getBoundingClientRect();
+  const beside = event.target === dialog && (x2 < box.left || x2 > box.right || y3 < box.top || y3 > box.bottom);
+  if (event.type === "pointerdown") {
+    pressedBeside[beside ? "add" : "delete"](dialog);
+  } else if (beside && pressedBeside.has(dialog)) {
+    dialog.close();
+  }
 }
 
 // src/styles.ts
@@ -3509,13 +3522,6 @@ var ClimateOverviewCard = class extends i4 {
       this.inner = void 0;
       this.renderRoot.querySelector(".look-line")?.focus();
     };
-    /** A tap on the backdrop, outside the dialog's box, closes it. */
-    this.dialogClick = (event) => {
-      const dialog = event.currentTarget;
-      const box = dialog.getBoundingClientRect();
-      const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-      if (event.target === dialog && !inside) dialog.close();
-    };
     this.hideTip = () => {
       for (const part of this.renderRoot.querySelectorAll("ha-card > .look-tip, ha-card > .marker")) part.hidden = true;
     };
@@ -3538,7 +3544,12 @@ var ClimateOverviewCard = class extends i4 {
     )) {
       fail("invalid_configuration");
     }
-    if (config.title != null) config = { ...config, title: String(config.title) };
+    const written = (text) => text == null ? void 0 : String(text);
+    config = {
+      ...config,
+      title: written(config.title),
+      items: config.items?.map((item) => ({ ...item, name: written(item.name), group: written(item.group) }))
+    };
     const removed = removedOptions(config);
     if (removed.length) fail("removed_options", { options: removed.join(", ") });
     if (config.icon_color != null && typeof config.icon_color !== "boolean") fail("invalid_icon_color");
@@ -4033,7 +4044,13 @@ var ClimateOverviewCard = class extends i4 {
                 </span>
             </div>
             ${off.length ? this.popBox(off) : A}
-            <dialog class="look-dialog" aria-label=${title} @close=${this.dialogClosed} @click=${this.dialogClick}></dialog>
+            <dialog
+                class="look-dialog"
+                aria-label=${title}
+                @close=${this.dialogClosed}
+                @pointerdown=${closeBeside}
+                @click=${closeBeside}
+            ></dialog>
         </ha-card>`;
   }
   /** One wording of the items something is wrong with. A hover shows their popup and a click or a tap pins it. */

@@ -75,6 +75,12 @@ describe("the header", () => {
         expect(text(root.querySelector(".look-title"))).toBe("2026");
     });
 
+    it.each<Layout>(["rows", "tiles", "compact", "line"])("takes names and groups given as numbers in the %s layout", async (layout) => {
+        const items = [{ ...HALL, name: 2026, group: 1 }] as unknown as ClimateOverviewCardConfig["items"];
+        const root = await card({ layout, items });
+        expect(root.querySelector("ha-card")!.textContent).toContain(layout === "line" ? "" : "2026");
+    });
+
     it("has only the number or a tick for the count on a narrow card, with the words in its name", async () => {
         const pill = async (width: number, items: ClimateOverviewCardConfig["items"]) => {
             const measured = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);

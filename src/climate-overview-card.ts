@@ -34,7 +34,7 @@ import {
 import type { HistoryRow, Item, Series, StatisticRow } from "./items";
 import { heightStyle, removedOptions, rowsHeight, validHeight, validRows, wholeRows } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { idsInfo, markBar, measureLine, placeDialog, problem } from "./look";
+import { closeBeside, idsInfo, markBar, measureLine, placeDialog, problem } from "./look";
 import type { LineFit } from "./look";
 import { SLACK_PX, blank, chartRowsOf, gridOptions, iconOf, lineShare, minRows, steadyHeight } from "./size";
 import { styles } from "./styles";
@@ -176,8 +176,13 @@ export class ClimateOverviewCard extends LitElement {
         ) {
             fail("invalid_configuration");
         }
-        // YAML reads a title such as 2026 as a number.
-        if (config.title != null) config = { ...config, title: String(config.title) };
+        // YAML reads a title, a name or a group such as 2026 as a number.
+        const written = (text?: string) => (text == null ? undefined : String(text));
+        config = {
+            ...config,
+            title: written(config.title),
+            items: config.items?.map((item) => ({ ...item, name: written(item.name), group: written(item.group) })),
+        };
         const removed = removedOptions(config);
         if (removed.length) fail("removed_options", { options: removed.join(", ") });
         if (config.icon_color != null && typeof config.icon_color !== "boolean") fail("invalid_icon_color");
@@ -773,7 +778,13 @@ export class ClimateOverviewCard extends LitElement {
                 </span>
             </div>
             ${off.length ? this.popBox(off) : nothing}
-            <dialog class="look-dialog" aria-label=${title} @close=${this.dialogClosed} @click=${this.dialogClick}></dialog>
+            <dialog
+                class="look-dialog"
+                aria-label=${title}
+                @close=${this.dialogClosed}
+                @pointerdown=${closeBeside}
+                @click=${closeBeside}
+            ></dialog>
         </ha-card>`;
     }
 
@@ -956,14 +967,6 @@ export class ClimateOverviewCard extends LitElement {
         window.removeEventListener("scroll", this.place, true);
         this.grown?.disconnect();
     }
-
-    /** A tap on the backdrop, outside the dialog's box, closes it. */
-    private readonly dialogClick = (event: MouseEvent): void => {
-        const dialog = event.currentTarget as HTMLDialogElement;
-        const box = dialog.getBoundingClientRect();
-        const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-        if (event.target === dialog && !inside) dialog.close();
-    };
 
     // ---- The curves ----
 
